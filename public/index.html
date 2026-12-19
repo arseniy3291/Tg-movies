@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8"/>
-  <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover"/>
   <meta name="theme-color" content="#0d0d14"/>
   <meta name="description" content="CineGram — ваш личный кинотеатр. Смотрите лучшие фильмы и сериалы в премиальном качестве."/>
   <meta name="keywords" content="фильмы, сериалы, смотреть онлайн, кино, cinegram, кинограм"/>
@@ -22,7 +22,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet"/>
   
   <link rel="icon" type="image/svg+xml" href="/cinegram-icon.svg"/>
-  <link rel="stylesheet" href="/main.v20.css?v=kp7"/>
+  <link rel="stylesheet" href="/main.v20.css?v=player10"/>
+  <link rel="stylesheet" href="/cinegram-player.css?v=15"/>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
@@ -76,6 +77,9 @@
     <div class="header-actions" style="display: flex; gap: 16px; align-items: center;">
       <button id="btn-search-open" class="hdr-icon-btn hdr-search-btn" aria-label="Поиск">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+      </button>
+      <button id="btn-account-open" class="hdr-account-btn" type="button" aria-label="Аккаунт" title="Аккаунт">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5.5 19c.4-3.3 2.8-5.2 6.5-5.2s6.1 1.9 6.5 5.2"/></svg>
       </button>
     </div>
   </header>
@@ -226,17 +230,14 @@
       </div>
     </div>
 
-    <!-- Кнопка Избранное -->
-    <button id="btn-watchlist" class="watchlist-btn">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
-      <span>В список</span>
-    </button>
+    <div class="movie-actions">
+      <button id="btn-watchlist" class="watchlist-btn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
+        <span>В список</span>
+      </button>
+    </div>
 
-    <p id="movie-desc" class="movie-desc-text"></p>
-
-    <div id="movie-loader" class="page-loader hidden"><div class="spin"></div></div>
-
-    <!-- Плеер Kinobox -->
+    <!-- Плеер CineGram -->
     <div id="kinobox-container" class="kb-container hidden">
       <div id="player-lights-out" class="lights-out hidden"></div>
       
@@ -245,13 +246,17 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6L6 18M6 6l12 12"/></svg>
       </button>
 
-      <!-- ПЕРЕКЛЮЧАТЕЛЬ ИСТОЧНИКОВ -->
+      <!-- Действия плеера -->
       <div id="player-sources" class="player-sources-bar"></div>
 
       <div id="kinobox-player-wrapper" class="kinobox-player-wrapper">
         <div id="kinobox_player" class="kinobox_player"></div>
       </div>
     </div>
+
+    <p id="movie-desc" class="movie-desc-text"></p>
+
+    <div id="movie-loader" class="page-loader hidden"><div class="spin"></div></div>
 
   </div>
 </div>
@@ -285,6 +290,46 @@
       <p>Ещё ничего не смотрели</p>
     </div>
   </main>
+</div>
+
+<!-- Аккаунт -->
+<div id="screen-account" class="screen hidden">
+  <header class="header"><div class="header-logo"><span class="logo-name">Аккаунт</span></div></header>
+  <main class="home-scroll" style="padding-top:16px"><div class="settings-container">
+      <section class="setting-card account-card">
+        <div class="setting-text">
+          <div class="account-avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></div>
+          <h1 id="account-title">С возвращением</h1>
+          <p class="setting-sub" id="account-status" role="status" aria-live="polite"></p>
+          <div id="account-captcha"></div>
+          <form id="account-form" class="account-form">
+            <label id="account-nickname-field" hidden>Никнейм<input id="account-nickname" autocomplete="nickname" minlength="3" maxlength="24" placeholder="Как вас называть?"><small>3–24 символа: буквы, цифры и подчёркивание</small></label>
+            <label>Электронная почта<input id="account-email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+            <label id="account-password-field">Пароль<input id="account-password" type="password" autocomplete="current-password" required></label>
+            <div id="account-strength" hidden aria-live="polite"><meter id="account-strength-meter" min="0" max="5" value="0"></meter><span id="account-strength-text">Не менее 7 символов, строчная и заглавная латинские буквы, цифра и спецсимвол.</span></div>
+            <label id="account-repeat-field" hidden>Повторите пароль<input id="account-repeat" type="password" autocomplete="new-password"></label>
+            <button id="account-submit" class="account-primary" type="submit">Войти</button>
+          </form>
+          <button type="button" id="account-reset" class="account-link">Забыли пароль?</button>
+          <p id="account-switch"><span id="account-switch-label">Нет аккаунта?</span> <button type="button" id="account-signup" class="account-link">Зарегистрируйтесь</button></p>
+          <form id="account-confirm" class="account-form" hidden>
+            <label>Код из письма<input id="account-confirm-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" maxlength="8" placeholder="Введите код" required></label>
+            <button class="account-primary" type="submit">Подтвердить почту</button>
+            <button id="account-resend" type="button" class="account-link">Отправить код ещё раз</button>
+            <button id="account-confirm-back" type="button" class="account-link">Вернуться ко входу</button>
+          </form>
+          <form id="account-recovery" class="account-form" hidden>
+            <label>Код восстановления<input id="account-recovery-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" maxlength="8" required></label>
+            <label>Новый пароль<input id="account-new-password" type="password" autocomplete="new-password" minlength="7" required></label>
+            <small>Не менее 7 символов, a–z, A–Z, цифра и спецсимвол.</small>
+            <label>Повторите новый пароль<input id="account-new-repeat" type="password" autocomplete="new-password" required></label>
+            <button class="account-primary" type="submit">Сохранить пароль</button>
+            <button id="account-recovery-back" type="button" class="account-link">Вернуться ко входу</button>
+          </form>
+          <div id="account-signed-in" hidden><p id="account-profile-email"></p><button type="button" id="account-sync" class="account-primary">Синхронизировать</button> <button type="button" id="account-logout">Выйти</button></div>
+        </div>
+      </section>
+  </div></main>
 </div>
 
 <!-- ════ НАСТРОЙКИ ══════════════════════════════════════════════ -->
@@ -393,6 +438,11 @@
   </main>
 </div>
 
-<script src="/core.v20.js?v=players1"></script>
+<script src="/account-config.js?v=2"></script>
+<script src="/download-filename.js?v=1"></script>
+<script src="/cinegram-player.js?v=24"></script>
+<script src="/core.v20.js?v=player14"></script>
+<script src="/account-validation.js?v=2"></script>
+<script src="/accounts.js?v=5"></script>
 </body>
 </html>

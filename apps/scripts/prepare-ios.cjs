@@ -1,16 +1,32 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const esbuild = require('esbuild');
 const sharp = require('sharp');
 const root = path.resolve(__dirname, '../..');
 (async () => {
   const app = path.join(root, 'apps/ios/CineGram');
+  execFileSync('/bin/bash', [path.join(app, '../RustCatalog/build.sh')], { stdio: 'inherit' });
   const resources = path.join(app, 'WebAssets');
   // Resources is reserved by Apple's iOS bundle layout.
   await fs.rm(path.join(app, 'Resources'), { recursive: true, force: true });
   await fs.mkdir(resources, { recursive: true });
-  await fs.cp(path.join(root, 'public'), path.join(resources, 'public'), { recursive: true });
+  const publicDir = path.join(root, 'public');
+  await fs.rm(path.join(resources, 'public'), { recursive: true, force: true });
+  await fs.cp(publicDir, path.join(resources, 'public'), { recursive: true, filter: source => source !== path.join(publicDir, 'media') });
+  await fs.copyFile(path.join(root, 'apps/ios/Vendor/UnionTabView/LICENSE'), path.join(resources, 'UnionTabView-LICENSE.txt'));
+  // Native startup must not wait for Telegram or remote font services.
+  const nativeIndex = path.join(resources, 'public/index.html');
+  for (const name of ['ipad.css', 'iphone-glass.css', 'iphone-glass.js']) {
+    await fs.copyFile(path.join(root, 'apps/ios/Support', name), path.join(resources, 'public', name));
+  }
+  const html = await fs.readFile(nativeIndex, 'utf8');
+  await fs.writeFile(nativeIndex, html
+    .replace('</head>', '<link rel=\"stylesheet\" href=\"/ipad.css\"/>\n<link rel=\"stylesheet\" href=\"/iphone-glass.css\"/>\n</head>')
+    .replace('</body>', '<script src=\"/iphone-glass.js\"></script>\n</body>')
+    .replace(/<script\b[^>]*\bsrc=["']https:\/\/telegram\.org\/js\/telegram-web-app\.js["'][^>]*>\s*<\/script>/gi, '')
+    .replace(/<link\b[^>]*\bhref=["']https:\/\/fonts\.(?:googleapis|gstatic)\.com[^"']*["'][^>]*>/gi, ''));
   const helper = path.join(root, 'apps/bundle/ios-shield-helper.cjs');
   await esbuild.build({ entryPoints: [path.join(root, 'providers/adblock.js')], outfile: helper,
     bundle: true, platform: 'node', target: 'node22', format: 'cjs', nodePaths: [path.join(root, 'apps/node_modules')] });

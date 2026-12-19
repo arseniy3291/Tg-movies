@@ -1,17 +1,21 @@
 name: Build CineGram apps
 on:
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
   desktop:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: macos-latest
             command: build:mac
           - os: windows-latest
             command: build:win
+          - os: ubuntu-latest
+            command: build:linux
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -21,15 +25,20 @@ jobs:
           cache: npm
           cache-dependency-path: apps/package-lock.json
       - run: npm ci --prefix apps
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fakeroot
       - run: npm --prefix apps run ${{ matrix.command }} -- --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - uses: actions/upload-artifact@v4
         with:
-          name: CineGram-${{ matrix.os }}
+          name: release-CineGram-${{ matrix.os }}
           path: |
             apps/dist/*.dmg
             apps/dist/*.exe
+            apps/dist/*.AppImage
+            apps/dist/*.deb
+          if-no-files-found: error
   android:
     runs-on: ubuntu-latest
     steps:
@@ -45,9 +54,12 @@ jobs:
           java-version: 17
       - run: npm ci --prefix apps
       - run: npm --prefix apps run prepare:android
-      - run: ./gradlew assembleDebug testDebugUnitTest lintDebug --console=plain
+      - run: ./gradlew assemblePhoneDebug assembleTvDebug testPhoneDebugUnitTest testTvDebugUnitTest lintPhoneDebug lintTvDebug --console=plain
         working-directory: apps/android
       - uses: actions/upload-artifact@v4
         with:
-          name: CineGram-Android-preview
-          path: apps/android/app/build/outputs/apk/debug/*.apk
+          name: release-CineGram-Android
+          path: |
+            apps/android/app/build/outputs/apk/phone/debug/*.apk
+            apps/android/app/build/outputs/apk/tv/debug/*.apk
+          if-no-files-found: error

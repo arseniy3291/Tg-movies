@@ -1,0 +1,192 @@
+/* iPhone navigation. The native wrapper marks only iPhone's main document. */
+html.cinegram-iphone {
+  --iphone-glass-height: 68px;
+  --nav-h: calc(var(--iphone-glass-height) + env(safe-area-inset-bottom, 0px) + 20px);
+}
+
+/* Keep the original navigation in the DOM for the existing routing logic. */
+html.cinegram-iphone #bottom-nav { display: none !important; }
+html:not(.cinegram-iphone) #iphone-glass-nav { display: none !important; }
+
+html.cinegram-iphone #iphone-glass-nav {
+  position: fixed;
+  z-index: 150;
+  left: max(12px, env(safe-area-inset-left, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px));
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  height: var(--iphone-glass-height);
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  pointer-events: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html.cinegram-iphone #iphone-glass-nav[hidden] { display: none !important; }
+
+html.cinegram-iphone #iphone-glass-nav .glass-tabs,
+html.cinegram-iphone #iphone-glass-nav .glass-search {
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  background: linear-gradient(155deg, rgba(71, 70, 76, 0.54), rgba(19, 19, 23, 0.68) 58%, rgba(36, 23, 27, 0.66));
+  -webkit-backdrop-filter: blur(23px) saturate(1.55);
+  backdrop-filter: blur(23px) saturate(1.55);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.18), inset 0 -1px 1px rgba(255, 63, 73, 0.18), 0 5px 22px rgba(0, 0, 0, 0.40);
+  pointer-events: auto;
+}
+
+html.cinegram-iphone #iphone-glass-nav .glass-tabs {
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 4px;
+  display: flex;
+  align-items: stretch;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+html.cinegram-iphone #iphone-glass-nav .glass-tab {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  padding: 5px 1px 4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #f8f8fa;
+  font-family: var(--font, -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: clamp(10px, 2.9vw, 12px);
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: color .2s ease, background-color .2s ease, box-shadow .2s ease;
+}
+html.cinegram-iphone #iphone-glass-nav .glass-tab.active,
+html.cinegram-iphone #iphone-glass-nav .glass-tab[aria-current="page"] {
+  color: #ff2434;
+  background: linear-gradient(145deg, rgba(255,255,255,.22), rgba(180,185,194,.15));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.08);
+}
+html.cinegram-iphone #iphone-glass-nav .glass-tab svg {
+  display: block;
+  width: 25px;
+  height: 25px;
+  flex: none;
+}
+html.cinegram-iphone #iphone-glass-nav .glass-tab span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.cinegram-iphone #iphone-glass-nav .glass-search {
+  width: var(--iphone-glass-height);
+  min-width: var(--iphone-glass-height);
+  height: var(--iphone-glass-height);
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  cursor: pointer;
+}
+html.cinegram-iphone #iphone-glass-nav .glass-search svg { width: 30px; height: 30px; }
+html.cinegram-iphone #iphone-glass-nav button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -3px;
+}
+html.cinegram-iphone #iphone-glass-nav button:active { filter: brightness(1.18); }
+html.cinegram-iphone .movie-page-scroll { padding-bottom: calc(var(--nav-h) + 16px); }
+html.cinegram-iphone .home-scroll,
+html.cinegram-iphone .movie-page-scroll {
+  scroll-padding-bottom: var(--nav-h);
+}
+
+@media (max-width: 350px) {
+  html.cinegram-iphone { --iphone-glass-height: 60px; }
+  html.cinegram-iphone #iphone-glass-nav { gap: 6px; left: 8px; right: 8px; }
+  html.cinegram-iphone #iphone-glass-nav .glass-tab { font-size: 10px; }
+  html.cinegram-iphone #iphone-glass-nav .glass-tab svg { width: 23px; height: 23px; }
+  html.cinegram-iphone #iphone-glass-nav .glass-search svg { width: 27px; height: 27px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html.cinegram-iphone #iphone-glass-nav .glass-tab { transition: none; }
+}
+
+/* Bottom sheets for collections and profile keep existing screens reachable. */
+html.cinegram-iphone .glass-sheet-backdrop {
+  position: fixed;
+  z-index: 300;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  background: rgba(0, 0, 0, .46);
+  padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+}
+html.cinegram-iphone .glass-sheet-backdrop[hidden] { display: none !important; }
+html.cinegram-iphone .glass-sheet {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 540px;
+  max-height: min(72vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px;
+  border-radius: 28px;
+  border: 1px solid rgba(255,255,255,.2);
+  color: #f8f8fa;
+  background: linear-gradient(155deg, rgba(58,58,64,.88), rgba(20,20,24,.94));
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  backdrop-filter: blur(24px) saturate(1.4);
+  box-shadow: inset 0 1px 1px rgba(255,255,255,.15), 0 10px 32px rgba(0,0,0,.4);
+}
+html.cinegram-iphone .glass-sheet-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+html.cinegram-iphone .glass-sheet-title { color: inherit; font-size: 21px; line-height: 1.25; font-weight: 700; }
+html.cinegram-iphone .glass-sheet-close {
+  flex: none; display: grid; place-items: center; width: 42px; height: 42px;
+  border: 1px solid rgba(255,255,255,.12); border-radius: 50%;
+  color: #fff; background: rgba(255,255,255,.1); cursor: pointer;
+}
+html.cinegram-iphone .glass-sheet-close svg { width: 20px; height: 20px; }
+html.cinegram-iphone .glass-sheet-items { display: grid; gap: 8px; }
+html.cinegram-iphone .glass-sheet-item {
+  min-height: 52px; display: flex; align-items: center; text-align: left;
+  padding: 12px 16px; border: 1px solid rgba(255,255,255,.08);
+  border-radius: 16px; background: rgba(255,255,255,.08); color: #f8f8fa;
+  font: 600 16px/1.25 var(--font, -apple-system, BlinkMacSystemFont, sans-serif);
+  cursor: pointer;
+}
+html.cinegram-iphone .glass-sheet-item.active { color: #ff3846; background: rgba(255,255,255,.16); }
+html.cinegram-iphone .glass-sheet button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+
+/* The floating search control replaces the duplicate header control. */
+html.cinegram-iphone #btn-search-open { display: none; }
+
+/* iOS 26 uses the native SwiftUI Liquid Glass navigation above WKWebView. */
+html.cinegram-iphone.cinegram-native-glass #iphone-glass-nav { display: none !important; }
+
+html.cinegram-iphone .search-overlay { background: rgba(9,10,15,.66); transition: opacity .3s ease; }
+html.cinegram-iphone .search-field-modern {
+  border-radius: 28px; background: rgba(57,58,68,.68); border: 1px solid rgba(255,255,255,.24);
+  -webkit-backdrop-filter: blur(25px) saturate(1.7); backdrop-filter: blur(25px) saturate(1.7);
+  box-shadow: inset 0 1px 1px rgba(255,255,255,.2), 0 8px 28px rgba(0,0,0,.3);
+  transform-origin: 95% 50%;
+}
+html.cinegram-iphone .search-overlay.active .search-field-modern { animation: iphoneSearchOpen .42s cubic-bezier(.2,.8,.2,1) forwards; }
+html.cinegram-iphone .search-overlay.closing .search-field-modern { animation: iphoneSearchClose .3s ease-in forwards; }
+@keyframes iphoneSearchOpen { from { opacity: 0; transform: translateY(28px) scale(.72); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes iphoneSearchClose { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: translateY(24px) scale(.72); } }
+@media (prefers-reduced-motion: reduce) {
+  html.cinegram-iphone .search-overlay.active .search-field-modern,
+  html.cinegram-iphone .search-overlay.closing .search-field-modern { animation-duration: .01ms; }
+}

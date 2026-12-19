@@ -49,5 +49,14 @@
     "oneClick": false,
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true
+  },
+  "linux": {
+    "category": "AudioVideo",
+    "target": [
+      { "target": "AppImage", "arch": ["x64"] },
+      { "target": "deb", "arch": ["x64"] }
+    ],
+    "icon": "bundle/icon.png",
+    "maintainer": "CineGram <noreply@github.com>"
   }
 }

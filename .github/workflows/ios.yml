@@ -1,12 +1,13 @@
 name: Build CineGram iOS
 on:
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
   ios:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -15,6 +16,14 @@ jobs:
           cache: npm
           cache-dependency-path: apps/package-lock.json
       - run: npm ci --prefix apps
+      - name: Prepare Rust for macOS and iOS
+        run: |
+          rustup toolchain install stable --profile minimal
+          if [ "$(uname -m)" = arm64 ]; then
+            rustup target add --toolchain stable aarch64-apple-ios aarch64-apple-ios-sim
+          else
+            rustup target add --toolchain stable aarch64-apple-ios x86_64-apple-ios
+          fi
       - run: npm --prefix apps run prepare:ios
       - run: node --test tests/ios-media.test.js
       - name: Test native local API and media rewriting
@@ -44,17 +53,22 @@ jobs:
           shasum -a 256 CineGram-iOS-unsigned.ipa > SHA256SUMS-iOS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: CineGram-iOS-unsigned
+          name: release-CineGram-iOS-unsigned
           path: |
             apps/ios/build/CineGram-iOS-unsigned.ipa
             apps/ios/build/SHA256SUMS-iOS.txt
       - name: Test launch on iPhone simulator
         working-directory: apps/ios
         run: |
-          simulator_id=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for v in d["devices"].values() for x in v if x["isAvailable"] and x["name"].startswith("iPhone")))')
-          xcodebuild -project CineGram.xcodeproj -scheme CineGram -configuration Debug -destination "platform=iOS Simulator,id=$simulator_id" -derivedDataPath build/simulator -resultBundlePath build/UITests.xcresult CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY='-' test
+          simulator_id=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for k,v in sorted(d["devices"].items(),reverse=True) for x in v if x["isAvailable"] and x["name"].startswith("iPhone")))')
+          xcodebuild -project CineGram.xcodeproj -scheme CineGram -configuration Debug -destination "platform=iOS Simulator,id=$simulator_id" -derivedDataPath build/simulator -resultBundlePath build/iPhoneTests.xcresult CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY='-' test
+      - name: Test launch on iPad simulator
+        working-directory: apps/ios
+        run: |
+          simulator_id=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for k,v in sorted(d["devices"].items(),reverse=True) for x in v if x["isAvailable"] and x["name"].startswith("iPad")))')
+          xcodebuild -project CineGram.xcodeproj -scheme CineGram -configuration Debug -destination "platform=iOS Simulator,id=$simulator_id" -derivedDataPath build/simulator -resultBundlePath build/iPadTests.xcresult CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY='-' test
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: CineGram-iOS-UI-test-results
-          path: apps/ios/build/UITests.xcresult
+          path: apps/ios/build/*Tests.xcresult

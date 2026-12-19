@@ -11,7 +11,10 @@ actor CinemaAPI {
     private let resources: URL
     private let key: String
     private let session: URLSession
-    private var cache: [String:(Date, Data)] = [:]
+    private var cache: [URL: (Date, Data)] = [:]
+    private var cacheBytes = 0
+    private var inFlight: [URL: Task<Data, Error>] = [:]
+    private let metadataOrigin = "https://kinopoiskapiunofficial.tech"
     private let hd = "https://lv.hdrezka.inc", kg = "https://kinogo.la"
     init(resources: URL, metadataKey: String, shield: String, session: URLSession? = nil) {
         self.resources = resources; key = metadataKey; self.shield = shield
@@ -28,21 +31,20 @@ actor CinemaAPI {
                       host.hasSuffix(".kinopoisk.ru") || ["kinopoiskapiunofficial.tech","lv.hdrezka.inc"].contains(host) else { throw CinemaError.message("Недопустимый постер") }
                 var upstream = URLRequest(url:url); upstream.setValue("Mozilla/5.0",forHTTPHeaderField:"User-Agent")
                 if host == "kinopoiskapiunofficial.tech" { upstream.setValue(key,forHTTPHeaderField:"X-API-KEY") }
-                return LocalResponse(proxy:upstream)
+                // The catalogue shows many posters from the same host. Reuse
+                // the session's connections instead of opening a session per poster.
+                let (data, response) = try await session.data(for: upstream)
+                guard let http = response as? HTTPURLResponse,
+                      http.statusCode == 200, let mime = http.mimeType, mime.hasPrefix("image/"),
+                      data.count <= 8 * 1024 * 1024 else { return .json(["error": "Постер недоступен"], status: 502) }
+                return LocalResponse(mime: mime, data: data, headers: ["Cache-Control": "private, max-age=3600"])
             }
             if request.path == "/api/video-sources" { return .json(await sources(title:q["title",default:q["originalTitle",default:""]],year:q["year",default:""])) }
-            if request.path == "/api/movie" { return .json(try await movie(q["id",default:q["url",default:""]])) }
-            if request.path == "/api/popular" {
-                let series = q["type"] == "series", rating = q["sort"] == "rating"
-                let type = series ? (rating ? "TOP_250_TV_SHOWS" : "POPULAR_SERIES") : (rating ? "TOP_250_MOVIES" : "TOP_POPULAR_MOVIES")
-                return .json(cards(try await kp("/api/v2.2/films/collections?type=\(type)&page=\(page(q))")["items"] as? [[String:Any]] ?? []))
+            if request.path == "/api/movie" { return try await movie(q["id", default: q["url", default: ""]]) }
+            if ["/api/popular", "/api/discover", "/api/search"].contains(request.path) {
+                guard let path = try Catalog.path(for: request) else { return .json([] as [String]) }
+                return try await Catalog.cards(from: fetch(metadataOrigin + path, metadata: true))
             }
-            if request.path == "/api/discover" {
-                var path = "/api/v2.2/films?order=\(q["sort"] == "rating" ? "RATING" : "NUM_VOTE")&ratingFrom=6&type=\(q["type"] == "series" ? "TV_SERIES" : "FILM")&page=\(page(q))"
-                if let genre = q["genre"], !genre.isEmpty { path += "&genres=" + PlayerRewrite.encode(genre) }
-                return .json(cards(try await kp(path)["items"] as? [[String:Any]] ?? []))
-            }
-            if request.path == "/api/search" { return .json(try await search(q)) }
             if request.path.hasPrefix("/api/") { return .json(["error":"Неизвестный API"],status:404) }
             let name = request.path == "/" ? "index.html" : String(request.path.dropFirst())
             guard !name.contains(".."), !name.contains("\\"), !name.contains("\0") else { return .json(["error":"Invalid path"],status:400) }
@@ -52,59 +54,46 @@ actor CinemaAPI {
             return LocalResponse(mime:mime,data:try Data(contentsOf:file))
         } catch { return .json(["error":"Не удалось загрузить данные: " + error.localizedDescription],status:502) }
     }
-    private func page(_ q:[String:String]) -> Int { max(1,min(10000,Int(q["page",default:"1"]) ?? 1)) }
-    private func fetch(_ raw:String, metadata:Bool = false) async throws -> Data {
-        if let hit = cache[raw], Date().timeIntervalSince(hit.0) < 120 { return hit.1 }
-        guard let url = URL(string:raw) else { throw CinemaError.message("Неверный адрес") }
-        var request = URLRequest(url:url); request.setValue("Mozilla/5.0",forHTTPHeaderField:"User-Agent")
-        if metadata { request.setValue(key,forHTTPHeaderField:"X-API-KEY") }
-        let (data,response) = try await session.data(for:request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw CinemaError.message("Источник вернул HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)") }
-        guard data.count <= 8 * 1024 * 1024 else { throw CinemaError.message("Ответ слишком большой") }
-        if cache.count > 100 { cache.removeAll() };cache[raw] = (Date(),data);return data
-    }
-    private func kp(_ path:String) async throws -> [String:Any] {
-        (try JSONSerialization.jsonObject(with:await fetch("https://kinopoiskapiunofficial.tech"+path,metadata:true))) as? [String:Any] ?? [:]
-    }
-    private func str(_ row:[String:Any],_ keys:String...) -> String {
-        for key in keys { if let value = row[key], !(value is NSNull), !String(describing:value).isEmpty { return String(describing:value) } };return ""
-    }
-    private func rate(_ raw:String) -> String {
-        guard let value = Double(raw.replacingOccurrences(of:"%",with:"")), value > 0 else { return "" }
-        return String(format:"%.1f",locale:Locale(identifier:"en_US_POSIX"),raw.hasSuffix("%") ? value / 10 : value)
-    }
-    private func join(_ rows:Any?,key:String,limit:Int = 20) -> String {
-        ((rows as? [[String:Any]]) ?? []).prefix(limit).compactMap { $0[key] as? String }.joined(separator:", ")
-    }
-    private func cards(_ rows:[[String:Any]]) -> [[String:Any]] {
-        rows.compactMap { row in
-            let id = str(row,"kinopoiskId","filmId"), poster = str(row,"posterUrlPreview","posterUrl")
-            guard !id.isEmpty, !poster.isEmpty, !poster.contains("no-poster") else { return nil }
-            let year = str(row,"year"), genre = join(row["genres"],key:"genre",limit:2), kp = rate(str(row,"ratingKinopoisk","rating")), imdb = rate(str(row,"ratingImdb"))
-            return ["id":id,"provider":"kinopoisk","title":str(row,"nameRu","nameOriginal","nameEn"),"originalTitle":str(row,"nameOriginal","nameEn"),"poster":"/api/image?url="+PlayerRewrite.encode(poster),"year":year,"info":[year,genre].filter{!$0.isEmpty}.joined(separator:", "),"rating":kp.isEmpty ? imdb:kp,"ratingKp":kp,"ratingImdb":imdb,"url":"/movie/"+id]
+    private func fetch(_ raw: String, metadata: Bool = false) async throws -> Data {
+        guard let url = URL(string: raw) else { throw CinemaError.message("Неверный адрес") }
+        if let hit = cache[url], Date().timeIntervalSince(hit.0) < 120 { return hit.1 }
+        if let pending = inFlight[url] { return try await pending.value }
+
+        var request = URLRequest(url: url)
+        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        if metadata { request.setValue(key, forHTTPHeaderField: "X-API-KEY") }
+        let pending = Task { [session, request] in
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw CinemaError.message("Источник вернул HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+            }
+            guard data.count <= 8 * 1024 * 1024 else { throw CinemaError.message("Ответ слишком большой") }
+            return data
         }
-    }
-    private func search(_ q:[String:String]) async throws -> [[String:Any]] {
-        let title = q["q",default:""].trimmingCharacters(in:.whitespacesAndNewlines), genre = q["genre",default:""], year = q["year",default:""]
-        if title.isEmpty && genre.isEmpty && year.isEmpty { return [] }
-        if genre.isEmpty && year.isEmpty { return cards(try await kp("/api/v2.1/films/search-by-keyword?keyword=\(PlayerRewrite.encode(title))&page=\(page(q))")["films"] as? [[String:Any]] ?? []) }
-        var path = "/api/v2.2/films?order=NUM_VOTE&page=\(page(q))&keyword="+PlayerRewrite.encode(title)
-        if !genre.isEmpty { path += "&genres="+PlayerRewrite.encode(genre) }
-        if !year.isEmpty { let parts = year.components(separatedBy:"-");path += "&yearFrom=\(PlayerRewrite.encode(parts[0]))&yearTo=\(PlayerRewrite.encode(parts.last!))" }
-        return cards(try await kp(path)["items"] as? [[String:Any]] ?? [])
-    }
-    private func movie(_ raw:String) async throws -> [String:Any] {
-        let id = raw.components(separatedBy:"/").last ?? ""
-        if id.hasPrefix("hd_") { return try await hdMovie(id) }
-        guard id.range(of:"^[0-9]+$",options:.regularExpression) != nil else { throw CinemaError.message("Неверный ID фильма") }
-        let row = try await kp("/api/v2.2/films/"+id)
-        var directors:[String] = [],actors:[String] = []
-        if let data = try? await fetch("https://kinopoiskapiunofficial.tech/api/v1/staff?filmId="+id,metadata:true), let staff = try? JSONSerialization.jsonObject(with:data) as? [[String:Any]] {
-            directors = staff.filter{($0["professionKey"] as? String) == "DIRECTOR"}.prefix(3).map{str($0,"nameRu","nameEn")}
-            actors = staff.filter{($0["professionKey"] as? String) == "ACTOR"}.prefix(8).map{str($0,"nameRu","nameEn")}
+        inFlight[url] = pending
+        defer { inFlight[url] = nil }
+        let data = try await pending.value
+        cacheBytes -= cache.removeValue(forKey: url)?.1.count ?? 0
+        let limit = 16 * 1024 * 1024
+        while cacheBytes + data.count > limit || cache.count >= 100 {
+            guard let oldest = cache.min(by: { $0.value.0 < $1.value.0 })?.key,
+                  let evicted = cache.removeValue(forKey: oldest) else { break }
+            cacheBytes -= evicted.1.count
         }
-        let kp = rate(str(row,"ratingKinopoisk")), imdb = rate(str(row,"ratingImdb"))
-        return ["id":id,"provider":"kinopoisk","title":str(row,"nameRu","nameOriginal","nameEn"),"originalTitle":str(row,"nameOriginal","nameEn"),"description":str(row,"description","shortDescription"),"poster":"/api/image?url="+PlayerRewrite.encode(str(row,"posterUrl")),"year":str(row,"year"),"genre":join(row["genres"],key:"genre"),"rating":kp.isEmpty ? imdb:kp,"ratingKp":kp,"ratingImdb":imdb,"countries":join(row["countries"],key:"country"),"length":((row["filmLength"] as? Int) ?? 0) > 0 ? "\(row["filmLength"]!) мин.":"","directors":directors.joined(separator:", "),"actors":actors.joined(separator:", "),"url":"/movie/"+id,"videoSources":[]]
+        cache[url] = (Date(), data)
+        cacheBytes += data.count
+        return data
+    }
+
+    private func movie(_ raw: String) async throws -> LocalResponse {
+        let id = raw.components(separatedBy: "/").last ?? ""
+        if id.hasPrefix("hd_") { return .json(try await hdMovie(id)) }
+        guard !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) }) else {
+            throw CinemaError.message("Неверный ID фильма")
+        }
+        async let staff = try? fetch(metadataOrigin + "/api/v1/staff?filmId=" + id, metadata: true)
+        let film = try await fetch(metadataOrigin + "/api/v2.2/films/" + id, metadata: true)
+        return try await Catalog.movie(id: id, film: film, staff: staff)
     }
     private func hdMovie(_ id:String) async throws -> [String:Any] {
         var encoded = String(id.dropFirst(3)).replacingOccurrences(of:"-",with:"+").replacingOccurrences(of:"_",with:"/")

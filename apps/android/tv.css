@@ -1,0 +1,12 @@
+/* Android TV WebView can report a smaller CSS viewport than the TV's resolution. */
+:root { --tv-sidebar-width: clamp(110px, 13vw, 196px); }
+.cinegram-player .cg-player-control-row button {
+  min-width: 32px;
+  min-height: 36px;
+  width: clamp(32px, 3.5vw, 44px);
+  height: clamp(36px, 3.5vw, 44px);
+}
+.cinegram-player .cg-player-control-row button svg { width: 22px; height: 22px; }
+.cinegram-player .cg-download-heading button { min-height: 32px; width: 32px; }
+.cinegram-player .cg-player-settings select { min-height: 36px; }
+.card-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }

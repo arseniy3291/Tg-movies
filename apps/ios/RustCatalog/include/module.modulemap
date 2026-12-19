@@ -1,0 +1,4 @@
+module RustCatalog {
+    header "RustCatalog.h"
+    export *
+}

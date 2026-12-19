@@ -4,6 +4,8 @@ function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
 
+const isNativeIPad = document.documentElement.classList.contains('cinegram-ipad');
+
 // ── Telegram WebApp ───────────────────────────────────────────
 const tg = window.Telegram?.WebApp;
 if (tg) { tg.ready(); tg.expand(); }
@@ -14,7 +16,7 @@ if (tg) { tg.ready(); tg.expand(); }
 (function initAsciiBanner() {
   const banner = document.getElementById('hero');
   const canvas = document.getElementById('ascii-canvas');
-  if (!banner || !canvas) return;
+  if (!banner || !canvas || isNativeIPad) return;
 
   const ctx = canvas.getContext('2d');
   const chars = '░▒▓█▀▄▌▐│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@#$%&*';
@@ -147,7 +149,7 @@ if (tg) { tg.ready(); tg.expand(); }
 // ── История ───────────────────────────────────────────────────
 const HIST_KEY = 'cinegram_v3_history';
 function loadHist()  { try { return JSON.parse(localStorage.getItem(HIST_KEY) || '{}'); } catch { return {}; } }
-function saveHist()  { try { localStorage.setItem(HIST_KEY, JSON.stringify(State.history)); } catch {} }
+function saveHist()  { try { localStorage.setItem(HIST_KEY, JSON.stringify(State.history)); window.CinegramAccounts?.changed(); } catch {} }
 
 function upsertHist(entry) {
   if (!entry?.url) return;
@@ -158,7 +160,7 @@ function upsertHist(entry) {
 // ── Избранное ──────────────────────────────────────────────────
 const WATCH_KEY = 'cinegram_v3_watchlist';
 function loadWatch() { try { return JSON.parse(localStorage.getItem(WATCH_KEY) || '[]'); } catch { return []; } }
-function saveWatch() { try { localStorage.setItem(WATCH_KEY, JSON.stringify(State.watchlist)); } catch {} }
+function saveWatch() { try { localStorage.setItem(WATCH_KEY, JSON.stringify(State.watchlist)); window.CinegramAccounts?.changed(); } catch {} }
 
 function toggleWatch(movie) {
   const idx = State.watchlist.findIndex(m => m.id === movie.id);
@@ -288,6 +290,7 @@ const Screens = {
   history:   byId('screen-history'),
   watchlist: byId('screen-watchlist'),
   settings:  byId('screen-settings'),
+  account:   byId('screen-account'),
   secret:    byId('screen-secret'),
 };
 
@@ -296,6 +299,10 @@ const Screens = {
 // ════════════════════════════════════════════════════════════════
 
 function showScreen(name, updateUrl = false) {
+  if (State.screen === 'movie' && name !== 'movie') {
+    movieDetailRequest++;
+    stopPlayer();
+  }
   Object.entries(Screens).forEach(([k, el]) => {
     if (!el) return;
     el.classList.toggle('hidden', k !== name);
@@ -310,6 +317,7 @@ function showScreen(name, updateUrl = false) {
   if (name === 'history') docTitle = 'История | CineGram';
   else if (name === 'watchlist') docTitle = 'Мой список | CineGram';
   else if (name === 'settings') docTitle = 'Настройки | CineGram';
+  else if (name === 'account') docTitle = 'Аккаунт | CineGram';
   else if (name === 'secret') docTitle = 'SECRET BESTIARIO';
   document.title = docTitle;
   
@@ -322,6 +330,7 @@ function showScreen(name, updateUrl = false) {
     if (name === 'history') path = '/history';
     else if (name === 'watchlist') path = '/watchlist';
     else if (name === 'settings') path = '/settings';
+    else if (name === 'account') path = '/account';
     else if (name === 'secret') path = '/secret';
     else if (name === 'home') {
        path = State.activeTab === 'films' ? '/' : `/${State.activeTab}`;
@@ -371,20 +380,23 @@ async function handleRoute() {
   }
   else if (path.startsWith('/movie/')) {
     const id = path.split('/').pop();
-    const saved = [...Object.values(State.history), ...State.watchlist].find(m => m.id === id);
+    const saved = [...Object.values(State.history), ...State.watchlist].find(m => String(m.id) === id);
     if (saved) {
-      openMovieDetail(saved);
+      openMovieDetail(saved, window.history.state?.resumePlayback === true);
     } else {
-      openMovieDetail({ url: `/movie/${id}`, id: id });
+      openMovieDetail({ url: `/movie/${id}`, id: id }, window.history.state?.resumePlayback === true);
     }
   }
   else if (path === '/history') {
-    renderHistoryScreen();
     showScreen('history');
+    renderHistoryScreen();
   }
   else if (path === '/watchlist') {
     renderWatchlistScreen();
     showScreen('watchlist');
+  }
+  else if (path === '/account') {
+    showScreen('account');
   }
   else if (path === '/settings') {
     showScreen('settings');
@@ -447,7 +459,20 @@ const obs = new IntersectionObserver(entries => {
   });
 }, { rootMargin: '100px', threshold: 0.05 });
 
+function isUpcomingMovie(movie) {
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  if (Number(movie.year) > now.getFullYear()) return true;
+  if ([movie.ratingKp, movie.ratingImdb].some(rating => Number(rating) > 0) || (!movie.awaitingRating && Number(movie.rating) > 0)) return false;
+  if (['ANNOUNCED', 'PRE_PRODUCTION', 'FILMING', 'POST_PRODUCTION'].includes(movie.productionStatus)) return true;
+  if (movie.releaseDate) return movie.releaseDate > today;
+  return movie.awaitingRating === true;
+}
+
+const upcomingBadge = '<span class="release-upcoming-badge">Ещё не вышел</span>';
+
 function makeCard(movie) {
+  const upcoming = isUpcomingMovie(movie);
   const hist     = State.history[movie.url] || null;
   const progress = hist?.duration ? (hist.currentTime / hist.duration) * 100 : 0;
   const rtgNum   = parseFloat(movie.rating) || 0;
@@ -464,7 +489,7 @@ function makeCard(movie) {
       <div class="card-name">${escapeHtml(movie.title || '')}</div>
       ${movie.info ? `<div class="card-year">${escapeHtml(movie.info)}</div>` : ''}
     </div>
-    <div class="card-rtg ${rtgClass}"><span class="star-icon">★</span> ${escapeHtml(movie.rating || '—')}</div>
+    <div class="card-rtg ${upcoming ? 'rtg-upcoming' : rtgClass}">${upcoming ? upcomingBadge : `<span class="star-icon">★</span> ${escapeHtml(movie.rating || '—')}`}</div>
     ${progress > 2 ? `<div class="card-pg"><div class="card-pg-fill" style="width:${Math.min(progress,100)}%"></div></div>` : ''}
   `;
   div.addEventListener('click', () => navigate(movie.url));
@@ -537,28 +562,32 @@ async function loadPopular(reset = false) {
     const tab = (State.activeTab === 'series') ? 'series' : 'films';
     const sort = State.sortMode || 'popular';
 
-    let endpoint = `/api/popular?type=${tab}&sort=${sort}&page=${State.page}`;
-    if (State.selectedGenre) {
-      endpoint = `/api/discover?type=${tab}&genre=${State.selectedGenre}&sort=${sort}&page=${State.page}`;
-    } else if (State.filterMode === 'service') {
-      endpoint = `/api/search?q=${encodeURIComponent(State.filterValue)}&page=${State.page}`;
-    }
+    const unique = [];
+    do {
+      let endpoint = `/api/popular?type=${tab}&sort=${sort}&page=${State.page}`;
+      if (State.selectedGenre) {
+        endpoint = `/api/discover?type=${tab}&genre=${State.selectedGenre}&sort=${sort}&page=${State.page}`;
+      } else if (State.filterMode === 'service') {
+        endpoint = `/api/search?q=${encodeURIComponent(State.filterValue)}&page=${State.page}`;
+      }
 
-    const data = await api(endpoint);
-    if (request !== catalogRequest) return;
+      const data = await api(endpoint);
+      if (request !== catalogRequest) return;
+      const fresh = data.filter(m => {
+        if (State.renderedIds.has(m.id)) return false;
+        State.renderedIds.add(m.id);
+        return true;
+      });
+      catalogEnded = fresh.length === 0;
+      State.page++;
+      unique.push(...fresh.filter(m => !isUpcomingMovie(m)));
+    } while (unique.length < 4 && !catalogEnded);
+
     if (reset) popularGrid.innerHTML = '';
-
-    const unique = data.filter(m => {
-      if (State.renderedIds.has(m.id)) return false;
-      State.renderedIds.add(m.id);
-      return true;
-    });
 
     const fragment = document.createDocumentFragment();
     unique.forEach(m => fragment.appendChild(makeCard(m)));
     popularGrid.appendChild(fragment);
-    catalogEnded = unique.length === 0;
-    State.page++;
     if (reset && !unique.length) {
       popularGrid.innerHTML = `<div class="empty-hint" style="grid-column:1/-1"><p>В этом разделе пока нет фильмов.</p></div>`;
     }
@@ -593,6 +622,7 @@ document.querySelectorAll('.tab-segment').forEach(btn => {
 });
 
 function toggleGenreFilter(genreId, genreName) {
+  State.sortMode = 'popular';
   if (String(State.selectedGenre) === String(genreId)) {
     State.selectedGenre = '';
     State.selectedGenreName = '';
@@ -651,6 +681,8 @@ function renderGenresAndServices() {
   if (State.sortMode === 'rating') topBtn.classList.add('active');
   topBtn.onclick = () => {
     State.sortMode = State.sortMode === 'rating' ? 'popular' : 'rating';
+    State.selectedGenre = '';
+    State.selectedGenreName = '';
     updateGenreButtonsUI();
     loadPopular(true);
   };
@@ -689,20 +721,28 @@ function renderHistoryScreen() {
 
   const frag = document.createDocumentFragment();
   entries.forEach(e => {
-    const pct = e.duration ? (e.currentTime / e.duration) * 100 : 0;
+    const duration = Number(e.duration);
+    const currentTime = Number(e.currentTime);
+    const hasProgress = Number.isFinite(duration) && duration > 0 && Number.isFinite(currentTime);
+    const pct = hasProgress ? Math.max(0, Math.min(100, currentTime / duration * 100)) : 0;
+    const episode = [e.season != null && e.season !== '' ? 'Сезон ' + e.season : '', e.episode != null && e.episode !== '' ? 'Серия ' + e.episode : ''].filter(Boolean).join(' · ');
+    const position = Math.max(0, Math.floor(Number(e.currentTime) || 0));
+    const watched = position ? String(Math.floor(position / 60)).padStart(2, '0') + ':' + String(position % 60).padStart(2, '0') : '';
+    const resumeInfo = [episode, e.translation, watched].filter(Boolean).join(' · ');
     const div = document.createElement('div');
     div.className = 'hist-item';
     div.innerHTML = `
       ${e.poster
-        ? `<img src="${e.poster}" decoding="async" alt="">`
+        ? `<img src="${escapeHtml(e.poster)}" decoding="async" alt="">`
         : '<div style="width:56px;aspect-ratio:2/3;background:var(--bg3);border-radius:8px;flex-shrink:0"></div>'}
       <div class="hist-info">
-        <div class="hist-name">${e.title || '—'}</div>
-        <div class="hist-meta">${e.info || ''}</div>
-        ${pct > 0 ? `<div class="hist-pg"><div class="hist-pg-fill" style="width:${Math.min(pct,100)}%"></div></div>` : ''}
+        <div class="hist-name">${escapeHtml(e.title || '—')}</div>
+        <div class="hist-meta">${escapeHtml(e.info || '')}</div>
+        ${resumeInfo ? `<div class="hist-meta hist-resume">${escapeHtml(resumeInfo)}</div>` : ''}
+        ${hasProgress ? `<div class="hist-pg" role="progressbar" aria-label="Просмотрено" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><div class="hist-pg-fill" style="width:${pct}%"></div></div>` : ''}
       </div>
     `;
-    div.addEventListener('click', () => openMovieDetail(e));
+    div.addEventListener('click', () => navigate(e.url, { resumePlayback: true }));
     frag.appendChild(div);
   });
   container.appendChild(frag);
@@ -990,7 +1030,7 @@ function makeSearchItem(m) {
     <div class="s-item-info">
       <div class="s-item-title">${escapeHtml(m.title)}</div>
       <div class="s-item-meta">
-        ${kpBadge}${imdbBadge}
+        ${isUpcomingMovie(m) ? upcomingBadge : kpBadge + imdbBadge}
         <span>${escapeHtml(secondary)}${secondary && year ? ', ' : ''}${escapeHtml(year)}</span>
       </div>
     </div>
@@ -1005,6 +1045,7 @@ function makeSearchItem(m) {
 let movieDetailRequest = 0;
 
 function renderRatingBadges(movieObj) {
+  if (isUpcomingMovie(movieObj)) return upcomingBadge;
   const badges = [];
   const kp = movieObj.ratingKp || movieObj.rating || '';
   const imdb = movieObj.ratingImdb || '';
@@ -1027,7 +1068,7 @@ async function openMovieDetail(movie, autoPlay = false, updateUrl = false) {
   if (movie.title) document.title = `${movie.title} | CineGram`;
 
   if (updateUrl) {
-    window.history.pushState({ id: movie.id }, '', movie.url);
+    window.history.pushState({ id: movie.id, resumePlayback: autoPlay }, '', movie.url);
   }
 
   byId('movie-title').textContent = movie.title || '';
@@ -1051,9 +1092,10 @@ async function openMovieDetail(movie, autoPlay = false, updateUrl = false) {
   kbContainer.querySelector('.kinobox_player').innerHTML = '';
 
   showScreen('movie');
+  document.querySelector('.movie-page-scroll').scrollTop = 0;
 
   try {
-    const detail = await api(`/api/movie?url=${encodeURIComponent(movie.url)}`);
+    const detail = await api(`/api/movie?url=${encodeURIComponent(movie.url)}&catalogue=2`);
     if (detailRequest !== movieDetailRequest) return;
     if (!detail.id) detail.id = movie.id;
     State.currentMovie = { ...movie, ...detail };
@@ -1111,8 +1153,7 @@ byId('btn-watchlist').addEventListener('click', () => {
   btn.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg> Смотреть`;
   btn.addEventListener('click', launchKinobox);
 
-  const loader = byId('movie-loader');
-  loader.parentNode.insertBefore(btn, loader);
+  byId('btn-watchlist').before(btn);
 })();
 
 byId('btn-play')?.addEventListener('click', launchKinobox);
@@ -1122,111 +1163,129 @@ byId('btn-play')?.addEventListener('click', launchKinobox);
 // ════════════════════════════════════════════════════════════════
 
 let playerRequest = 0;
+let activeCinegramPlayer = null;
+let playerLookup = null;
+
+function closeCinegramPlayer() {
+  activeCinegramPlayer?.destroy();
+  activeCinegramPlayer = null;
+}
+
+function makePlayerLoader() {
+  const loader = document.createElement('div');
+  loader.className = 'player-loading';
+  loader.setAttribute('role', 'status');
+  loader.setAttribute('aria-label', 'Загрузка плеера');
+  loader.innerHTML = '<div class="player-loader-mark" aria-hidden="true"><span class="player-loader-play"></span></div>';
+  return loader;
+}
+
+function showPlayerError(container, player, notFound) {
+  const state = document.createElement('div');
+  state.className = 'player-error-state';
+  state.setAttribute('role', 'alert');
+  state.innerHTML = notFound
+    ? '<div class="player-error-panel"><strong>ERROR 404</strong><span>Фильм не найден</span></div>'
+    : '<div class="player-error-panel"><strong>ERROR</strong><span>Не удалось загрузить плеер</span></div>';
+  player.replaceChildren(state);
+  player.setAttribute('aria-busy', 'false');
+  container.dataset.playerState = 'error';
+}
 
 function stopPlayer() {
   playerRequest++;
+  playerLookup?.abort();
+  closeCinegramPlayer();
   if (State.playerProgressInterval) clearInterval(State.playerProgressInterval);
   const player = byId('kinobox-container');
   if (player) {
     player.classList.add('hidden');
-    player.querySelector('.kinobox_player').replaceChildren();
+    player.removeAttribute('data-player-state');
+    const surface = player.querySelector('.kinobox_player');
+    surface.replaceChildren();
+    surface.setAttribute('aria-busy', 'false');
   }
 }
 
 async function launchKinobox() {
   const movie = State.currentMovie;
   if (!movie) return;
-
-  const request = ++playerRequest;
+  stopPlayer();
+  const request = playerRequest;
   const container = byId('kinobox-container');
   const player = container.querySelector('.kinobox_player');
   const bar = byId('player-sources');
-  const wrapper = byId('kinobox-player-wrapper');
+  const lookup = new AbortController();
+  playerLookup = lookup;
+  const timeout = setTimeout(() => lookup.abort(), 20000);
+  const isCurrent = () => request === playerRequest;
 
-  wrapper.classList.remove('clipped');
-  container.classList.remove('hidden');
-  player.textContent = 'Загрузка плееров Kinogo и HDRezka…';
+  function setState(state) {
+    container.dataset.playerState = state;
+    player.setAttribute('aria-busy', String(state === 'loading'));
+  }
+
+  function showError(notFound) {
+    showPlayerError(container, player, notFound);
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'source-btn';
+    retry.textContent = 'Повторить';
+    retry.onclick = launchKinobox;
+    bar.replaceChildren(retry);
+  }
+
+  function mount(sources, seasons = movie.seasons) {
+    closeCinegramPlayer();
+    bar.replaceChildren();
+    setState('loading');
+    activeCinegramPlayer = window.CinegramPlayer.mount({
+      host: player, sources, title: movie.title || 'CineGram', seasons,
+      resume: sources[0].localFile ? null : State.history[movie.url],
+      makeLoader: makePlayerLoader,
+      onState: setState,
+      onError: notFound => {
+        if (!isCurrent()) return;
+        closeCinegramPlayer();
+        showError(notFound);
+      },
+      onProgress: sources[0].localFile ? null : progress => upsertHist({
+        url: movie.url, id: movie.id, title: movie.title, poster: movie.poster, rating: movie.rating,
+        info: movie.info || [movie.year, movie.genre].filter(Boolean).join(', '), ...progress
+      })
+    });
+  }
+
   bar.replaceChildren();
   byId('btn-player-close').onclick = stopPlayer;
+  container.classList.remove('hidden');
+  setState('loading');
+  player.replaceChildren(makePlayerLoader());
+  container.scrollIntoView({
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    block: 'center'
+  });
 
   try {
+    const supplied = (movie.videoSources || []).filter(source => !source.trailer && window.CinegramPlayer.isDirect(source));
+    if (supplied.length) return mount(supplied);
     const params = new URLSearchParams({
-      title: movie.title || '',
-      originalTitle: movie.originalTitle || '',
-      year: movie.year || ''
+      id: movie.id || '', title: movie.title || '', originalTitle: movie.originalTitle || '', year: movie.year || ''
     });
-    const res = await api(`/api/video-sources?${params.toString()}`, false);
-    if (request !== playerRequest || State.currentMovie?.id !== movie.id) return;
-
-    let playerNumber = 0;
-    const sources = (res.sources || []).map(source => ({
-      ...source,
-      name: source.trailer ? 'Трейлер' : `Плеер ${++playerNumber}`
-    }));
-    const buttons = [];
-
-    const select = (source, index) => {
-      const url = new URL(source.url, window.location.origin);
-      if (url.protocol !== 'https:' && url.origin !== window.location.origin) return;
-      const frame = document.createElement('iframe');
-      frame.src = url.href;
-      frame.title = `${movie.title || ''} — ${source.name}`;
-      frame.width = '100%';
-      frame.height = '100%';
-      frame.style.border = '0';
-      frame.style.borderRadius = '12px';
-      frame.style.background = '#000';
-      frame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
-      frame.allowFullscreen = true;
-      frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation allow-forms');
-      player.replaceChildren(frame);
-      buttons.forEach((btn, i) => btn.classList.toggle('active', i === index));
-      if (!source.trailer) {
-        upsertHist({
-          url: movie.url,
-          id: movie.id,
-          title: movie.title,
-          poster: movie.poster,
-          rating: movie.rating,
-          info: movie.info || [movie.year, movie.genre].filter(Boolean).join(', '),
-          currentTime: 0,
-          duration: 0
-        });
-      }
-    };
-
-    sources.forEach((source, index) => {
-      const btn = document.createElement('button');
-      btn.className = 'source-btn';
-      btn.textContent = source.name;
-      btn.onclick = () => select(source, index);
-      buttons.push(btn);
-      bar.appendChild(btn);
-    });
-
-    for (const [label, extUrl] of [['Kinogo ↗', res.kinogoUrl], ['HDRezka ↗', res.hdrezkaUrl]]) {
-      if (!extUrl) continue;
-      const link = document.createElement('a');
-      link.className = 'source-btn';
-      link.textContent = label;
-      link.href = extUrl;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      bar.appendChild(link);
-    }
-
-    if (sources.length) {
-      const firstIdx = Math.max(0, sources.findIndex(s => !s.trailer));
-      select(sources[firstIdx], firstIdx);
-    } else {
-      player.textContent = 'Встроенные плееры Kinogo и HDRezka для этого фильма не найдены. Воспользуйтесь кнопками перехода выше.';
-    }
-
-    container.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  } catch (err) {
-    if (request === playerRequest) {
-      player.textContent = err.message || 'Не удалось загрузить плееры Kinogo / HDRezka.';
-    }
+    const response = await fetch('/api/video-sources?' + params, { signal: lookup.signal, cache: 'no-store' });
+    if (!response.ok) throw Object.assign(new Error('Ошибка источника'), { status: response.status });
+    const result = await response.json();
+    if (!isCurrent() || lookup.signal.aborted) return;
+    const sources = window.CinegramPlayer.supportedSources(result.sources);
+    const seasons = Array.isArray(result.seasons) && result.seasons.length ? result.seasons :
+      State.currentMovie?.id === movie.id ? State.currentMovie.seasons || movie.seasons : movie.seasons;
+    if (sources.length) mount(sources, seasons);
+    else showError(true);
+  } catch (error) {
+    if (isCurrent() && !activeCinegramPlayer) showError(error.status === 404);
+  } finally {
+    clearTimeout(timeout);
+    if (playerLookup === lookup) playerLookup = null;
   }
 }
 
@@ -1249,7 +1308,7 @@ async function api(endpoint, useCache = true) {
   }
 
   const r = await fetch(endpoint);
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
   const data = await r.json();
   clientCache.set(endpoint, { data, ts: Date.now() });
   return data;
@@ -1404,7 +1463,8 @@ function initSettingsEvents() {
       sessionStorage.removeItem('cinegram_intro_seen');
       const container = byId('cinegram-intro-container');
       if (container) container.classList.remove('dismissed');
-      initCinegramIntro();
+      byId('btn-account-open').addEventListener('click', () => navigate('/account'));
+  initCinegramIntro();
       navigate('/');
     };
   }
@@ -1434,6 +1494,7 @@ function initSettingsEvents() {
 }
 
 function initAutoPerformanceDetector() {
+  if (isNativeIPad) return;
   // Если пользователь сам вручную определил настройку — автовыбор не переопределяет ее
   if (localStorage.getItem('cfg_low_power') !== null) return;
 
@@ -1493,6 +1554,10 @@ function initCinegramIntro() {
   const progressBar  = byId('intro-progress-bar');
 
   if (!container) return;
+  if (isNativeIPad) {
+    container.remove();
+    return;
+  }
 
   // Если интро уже просмотрено в этой сессии — быстро скрываем
   if (sessionStorage.getItem('cinegram_intro_seen') === 'true') {
@@ -1643,6 +1708,7 @@ function initCinegramIntro() {
 
 (function init() {
 
+  byId('btn-account-open').addEventListener('click', () => navigate('/account'));
   initCinegramIntro();
   applySettingsUI();
   initSettingsEvents();
@@ -1658,3 +1724,16 @@ function initCinegramIntro() {
 
   handleRoute(); 
 })();
+
+// Account synchronization uses the existing local data and rendering functions.
+window.CinegramAccountData = {
+  read: () => ({ history: State.history, watchlist: State.watchlist }),
+  write: data => {
+    State.history = data.history; State.watchlist = data.watchlist;
+    localStorage.setItem(HIST_KEY, JSON.stringify(State.history));
+    localStorage.setItem(WATCH_KEY, JSON.stringify(State.watchlist));
+    if (State.screen === 'history') renderHistoryScreen();
+    if (State.screen === 'watchlist') renderWatchlistScreen();
+    if (State.screen === 'movie' && State.currentMovie) updateWatchBtn(State.currentMovie);
+  }
+};

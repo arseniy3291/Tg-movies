@@ -40,6 +40,7 @@ public class MainActivity extends Activity {
     @SuppressWarnings("SetJavaScriptEnabled") private void createWebView(Bundle state) {
         root.removeAllViews(); web = new WebView(this); root.addView(web,new FrameLayout.LayoutParams(-1,-1));
         web.setBackgroundColor(Color.rgb(8,8,8));
+        web.setFocusable(true); web.setFocusableInTouchMode(true);
         WebSettings settings=web.getSettings(); settings.setJavaScriptEnabled(true); settings.setDomStorageEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(true); settings.setAllowFileAccess(false); settings.setAllowContentAccess(false);
         settings.setSupportMultipleWindows(false); settings.setJavaScriptCanOpenWindowsAutomatically(false);
@@ -67,6 +68,7 @@ public class MainActivity extends Activity {
             @Override public void onHideCustomView() { exitFullscreen(); }
         });
         if (state == null || web.restoreState(state)==null) web.loadUrl(CineServer.ORIGIN);
+        web.requestFocus();
     }
     private void exitFullscreen() {
         if (fullscreen==null) return;
@@ -74,7 +76,17 @@ public class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
         if (fullscreenCallback!=null) {fullscreenCallback.onCustomViewHidden();fullscreenCallback=null;}
     }
-    @Override public void onBackPressed() { if(fullscreen!=null)exitFullscreen();else if(web!=null&&web.canGoBack())web.goBack();else super.onBackPressed(); }
+    @Override public void onBackPressed() {
+        if (fullscreen != null) { exitFullscreen(); return; }
+        if (web != null && getPackageName().endsWith(".tv")) {
+            web.evaluateJavascript("typeof window.CinegramTVBack === 'function' && window.CinegramTVBack()", handled -> {
+                if (!"true".equals(handled)) navigateBack();
+            });
+            return;
+        }
+        navigateBack();
+    }
+    private void navigateBack() { if(web!=null&&web.canGoBack())web.goBack();else super.onBackPressed(); }
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out);if(web!=null)web.saveState(out); }
     @Override protected void onDestroy() { if(web!=null)web.destroy();super.onDestroy(); }
 }

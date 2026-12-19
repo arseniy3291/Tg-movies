@@ -90,7 +90,8 @@ public final class LocalServer {
         }
     }
     private func send(_ response: LocalResponse, to connection: NWConnection, head: Bool = false) {
-        var text = "HTTP/1.1 \(response.status) Response\r\nContent-Type: \(response.mime)\r\nContent-Length: \(response.data.count)\r\nConnection: close\r\nCache-Control: no-store\r\n"
+        var text = "HTTP/1.1 \(response.status) Response\r\nContent-Type: \(response.mime)\r\nContent-Length: \(response.data.count)\r\nConnection: close\r\n"
+        if response.headers["Cache-Control"] == nil { text += "Cache-Control: no-store\r\n" }
         for (key, value) in response.headers { text += "\(key): \(value)\r\n" }
         var data = Data((text + "\r\n").utf8); if !head { data.append(response.data) }
         connection.send(content: data, completion: .contentProcessed { _ in connection.cancel() })

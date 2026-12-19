@@ -7,6 +7,12 @@ final class FixtureProtocol:URLProtocol {
     override class func canonicalRequest(for request:URLRequest) -> URLRequest { request }
     override func startLoading() {
         let url = request.url!,path = url.path
+        if path == "/poster.png" {
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data([137, 80, 78, 71]))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         let card = #"{"kinopoiskId":1254840,"nameRu":"Киберсталкер","nameOriginal":"Stalk","year":2019,"posterUrl":"https://st.kp.yandex.net/poster.jpg","ratingKinopoisk":7.2,"genres":[{"genre":"триллер"}]}"#
         let body:String
         if path.contains("collections") { body = "{\"items\":[\(card)]}" }
@@ -62,6 +68,10 @@ struct CineGramCoreTests {
         let popular = await api.handle(LocalRequest(target:"/api/popular?type=series"))
         let cards = try requireValue(JSONSerialization.jsonObject(with:popular.data) as? [[String:Any]])
         expectEqual(cards.first?["id"] as? String,"1254840");expectEqual(cards.first?["rating"] as? String,"7.2")
+        let search = await api.handle(LocalRequest(target:"/api/search?q=Stalk&page=2"))
+        expectEqual(search.status, 200)
+        let results = try requireValue(JSONSerialization.jsonObject(with: search.data) as? [[String: Any]])
+        expectEqual(results.first?["originalTitle"] as? String, "Stalk")
         let detail = await api.handle(LocalRequest(target:"/api/movie?url=%2Fmovie%2F1254840"))
         let movie = try requireValue(JSONSerialization.jsonObject(with:detail.data) as? [String:Any])
         expectEqual(movie["title"] as? String,"Киберсталкер");expectNotNil(movie["videoSources"])
@@ -83,6 +93,16 @@ struct CineGramCoreTests {
         let api = CinemaAPI(resources:URL(fileURLWithPath:"/tmp"),metadataKey:"test-key",shield:"")
         let response = await api.handle(LocalRequest(target:"/%2e%2e/private-file"))
         expectEqual(response.status,400)
+    }
+    @Test func testSuccessfulPosterIsCacheable() async {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixtureProtocol.self]
+        let api = CinemaAPI(resources: URL(fileURLWithPath: "/tmp"), metadataKey: "test-key", shield: "", session: URLSession(configuration: config))
+        let response = await api.handle(LocalRequest(target: "/api/image?url=https%3A%2F%2Fst.kinopoisk.ru%2Fposter.png"))
+        expectEqual(response.status, 200)
+        expectEqual(response.mime, "image/png")
+        expectEqual(response.headers["Cache-Control"], "private, max-age=3600")
+        expectEqual(response.data, Data([137, 80, 78, 71]))
     }
     @Test func testPrivateDestinationsAreRejected() {
         for value in ["http://player.example/","https://127.0.0.1/","https://10.0.0.1/","https://localhost/","https://[::1]/"] { expectFalse(PlayerRewrite.validRemote(URL(string:value)!)) }

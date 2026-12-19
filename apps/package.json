@@ -1,13 +1,14 @@
 {
   "name": "cinegram-apps",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Standalone CineGram apps",
   "scripts": {
     "prepare:backend": "node scripts/prepare.cjs",
     "desktop": "npm run prepare:backend && electron desktop/main.cjs",
     "build:mac": "npm run prepare:backend && electron-builder --config desktop/builder.json --mac",
     "build:win": "npm run prepare:backend && electron-builder --config desktop/builder.json --win",
+    "build:linux": "npm run prepare:backend && electron-builder --config desktop/builder.json --linux",
     "prepare:android": "node scripts/prepare.cjs android",
     "prepare:ios": "node scripts/prepare-ios.cjs"
   },

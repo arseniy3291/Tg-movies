@@ -3,7 +3,12 @@ android {
     namespace 'app.cinegram'
     compileSdk 35
     buildToolsVersion '35.0.0'
-    defaultConfig { applicationId 'app.cinegram'; minSdk 26; targetSdk 35; versionCode 1; versionName '1.0.0' }
+    defaultConfig { applicationId 'app.cinegram'; minSdk 26; targetSdk 35; versionCode 3; versionName '1.1.0' }
+    flavorDimensions += 'device'
+    productFlavors {
+        phone { dimension 'device' }
+        tv { dimension 'device'; applicationIdSuffix '.tv' }
+    }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     buildTypes { release { minifyEnabled false } }
     androidResources { noCompress 'html', 'js', 'css', 'svg' }

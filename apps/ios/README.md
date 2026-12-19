@@ -2,6 +2,8 @@
 
 Предварительная версия для iOS/iPadOS 16 и новее. Внутри — WKWebView и локальный Swift-сервис на 127.0.0.1:31849. Хостинг, Node.js и Python не нужны. Каталог и видео требуют интернета; доступность источников и региональные ограничения остаются зависимыми от сети пользователя.
 
+На iOS/iPadOS 26+ доступны нативные элементы Liquid Glass. iPhone и узкие окна iPad используют нижнюю плавающую панель, широкий iPad — стеклянную боковую панель. Для обоих устройств используется один универсальный IPA.
+
 ## Бесплатная установка через Apple ID
 
 IPA из GitHub — **неподписанный** файл. Прямая установка по ссылке на iPhone не сработает. Для установки на собственное устройство его нужно подписать своим Apple ID.
@@ -21,7 +23,18 @@ IPA из GitHub — **неподписанный** файл. Прямая уст
 
 ## Сборка проекта
 
-Из корня репозитория (Node.js 24, Swift 6/Xcode 16 и новее):
+Для сборки нужны Node.js 24, Xcode с SDK iOS 26 или новее и Rust через rustup. Подготовьте Rust для устройства и симулятора:
+
+```sh
+rustup toolchain install stable --profile minimal
+rustup target add --toolchain stable aarch64-apple-ios
+# На Mac с Apple Silicon
+rustup target add --toolchain stable aarch64-apple-ios-sim
+# На Mac с Intel вместо предыдущей строки
+# rustup target add --toolchain stable x86_64-apple-ios
+```
+
+Из корня репозитория:
 
 ```sh
 npm ci --prefix apps
@@ -31,13 +44,13 @@ xcodegen generate --spec apps/ios/project.yml
 open apps/ios/CineGram.xcodeproj
 ```
 
-Проверка локального API, переписывания плейлистов и HTML:
+Подготовка ресурсов также собирает библиотеку Rust для каталога и поиска. После неё можно проверить локальный API и обработку плееров:
 
 ```sh
 swift test --package-path apps/ios/Core
 ```
 
-Workflow **Build CineGram iOS** собирает неподписанный IPA и проверяет запуск интерфейса в iPhone Simulator. Для создания подписанной версии используйте свою команду в Xcode. Для App Store/TestFlight нужны отдельные настройки распространения и участие в Apple Developer Program; эта сборка предназначена для личной проверки.
+Workflow **Build CineGram iOS** собирает неподписанный IPA и проверяет запуск интерфейса в симуляторах iPhone и iPad. Для создания подписанной версии используйте свою команду в Xcode. Для App Store/TestFlight нужны отдельные настройки распространения и участие в Apple Developer Program; эта сборка предназначена для личной проверки.
 
 ## Особенности
 

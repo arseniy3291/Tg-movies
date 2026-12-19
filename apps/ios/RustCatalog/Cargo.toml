@@ -1,0 +1,16 @@
+[package]
+name = "cinegram-catalog"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "debuginfo"
+panic = "abort"

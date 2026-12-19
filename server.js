@@ -4,6 +4,8 @@ const path = require('path');
 const axios = require('axios');
 const hdrezka = require('./providers/hdrezka');
 const { handlePlayerProxy } = require('./providers/adblock');
+const { handleTvPlayer } = require('./providers/tv-player');
+const { getOwnMediaSources, handleDownloadList, handleDownload } = require('./providers/own-media');
 
 const zlib = require('zlib');
 
@@ -39,9 +41,13 @@ app.use(cors());
 app.use('/api/player-proxy', express.raw({ type: '*/*', limit: '2mb' }));
 app.use(express.json({ strict: false }));
 app.use(express.urlencoded({ extended: true }));
+if (process.env.CINEGRAM_MEDIA_ROOT) app.use('/media', express.static(process.env.CINEGRAM_MEDIA_ROOT, { dotfiles: 'deny' }));
 app.use(express.static(path.join(__dirname, 'public'), {
   maxAge: '7d',
-  etag: true
+  etag: true,
+  setHeaders(res, filePath) {
+    if (path.extname(filePath) === '.html') res.setHeader('Cache-Control', 'no-cache');
+  }
 }));
 
 // ── Внутренний кэш API ответов Кинопоиска в RAM (10 минут TTL) ────
@@ -87,6 +93,48 @@ function formatRating(raw) {
   return '';
 }
 
+const pendingProduction = new Set(['ANNOUNCED', 'PRE_PRODUCTION', 'FILMING', 'POST_PRODUCTION']);
+
+function audienceRating(raw) {
+  return String(raw ?? '').endsWith('%') ? '' : formatRating(raw);
+}
+
+function releaseMetadata(item) {
+  return {
+    releaseDate: [item.releaseDate, item.premiereDate, item.premiereRu]
+      .find(date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) || '',
+    productionStatus: item.productionStatus || '',
+    awaitingRating: Boolean(formatRating(item.ratingAwait)) || String(item.rating ?? '').endsWith('%')
+  };
+}
+
+async function completeReleaseMetadata(card) {
+  // Collection and keyword responses omit premiere dates and production status.
+  // Only unrated titles from the current year need an extra lookup.
+  if (card.rating || Number(card.year) !== new Date().getFullYear() || card.releaseDate || pendingProduction.has(card.productionStatus)) return card;
+  try {
+    const detail = await kpFetch(`/api/v2.2/films/${card.id}`, 60 * 60 * 1000);
+    const metadata = releaseMetadata(detail);
+    const ratingKp = audienceRating(detail.ratingKinopoisk);
+    const ratingImdb = audienceRating(detail.ratingImdb);
+    metadata.awaitingRating ||= card.awaitingRating;
+    Object.assign(card, metadata, { ratingKp, ratingImdb, rating: ratingKp || ratingImdb });
+    if (!card.rating && !card.releaseDate && !pendingProduction.has(card.productionStatus)) {
+      const distribution = await kpFetch(`/api/v2.2/films/${card.id}/distributions`, 60 * 60 * 1000);
+      card.releaseDate = (distribution.items || [])
+        .filter(item => item.type === 'PREMIERE' && /^\d{4}-\d{2}-\d{2}$/.test(item.date || ''))
+        .map(item => item.date).sort()[0] || '';
+    }
+  } catch {
+    // Missing premiere metadata must not prevent the catalogue from loading.
+  }
+  return card;
+}
+
+async function mapCards(items) {
+  return Promise.all(items.map(mapCard).filter(Boolean).map(completeReleaseMetadata));
+}
+
 // ── Маппинг данных с КП в формат нашего приложения ────────────────
 function mapCard(item) {
   if (!item) return null;
@@ -103,10 +151,9 @@ function mapCard(item) {
   const genres = Array.isArray(item.genres) ? item.genres.map(g => g.genre).filter(Boolean) : [];
   const info = [year, genres.slice(0, 2).join(', ')].filter(Boolean).join(', ');
 
-  const ratingKp = formatRating(item.ratingKinopoisk ?? item.rating);
-  const ratingImdb = formatRating(item.ratingImdb);
-  const ratingAwait = formatRating(item.ratingAwait);
-  const ratingDisplay = ratingKp || ratingImdb || ratingAwait || '';
+  const ratingKp = audienceRating(item.ratingKinopoisk ?? item.rating);
+  const ratingImdb = audienceRating(item.ratingImdb);
+  const ratingDisplay = ratingKp || ratingImdb || '';
 
   return {
     id,
@@ -119,6 +166,7 @@ function mapCard(item) {
     rating: ratingDisplay,
     ratingKp,
     ratingImdb,
+    ...releaseMetadata(item),
     url: `/movie/${id}`
   };
 }
@@ -204,7 +252,7 @@ app.get('/api/popular', async (req, res) => {
     const items = data.items || [];
 
     res.setHeader('Cache-Control', 'public, max-age=300');
-    res.json(items.map(mapCard).filter(Boolean));
+    res.json(await mapCards(items));
   } catch (e) {
     console.error('[popular error]', e.message);
     res.status(500).json({ error: 'Ошибка загрузки каталога Кинопоиска' });
@@ -235,13 +283,13 @@ app.get('/api/search', async (req, res) => {
     if (!genre && !year && !ratingFrom && qLower && CURATED[qLower] && page === 1) {
       const curRequests = CURATED[qLower].map(id => kpFetch(`/api/v2.2/films/${id}`, 60 * 60 * 1000).catch(() => null));
       const curatedData = await Promise.all(curRequests);
-      curatedCards = curatedData.filter(Boolean).map(mapCard).filter(Boolean);
+      curatedCards = await mapCards(curatedData);
     }
 
     let kwCards = [];
     if (!genre && !year && !ratingFrom && q) {
       const kwData = await kpFetch(`/api/v2.1/films/search-by-keyword?keyword=${encodeURIComponent(q)}&page=${page}`, 5 * 60 * 1000);
-      kwCards = (kwData.films || []).map(mapCard).filter(Boolean);
+      kwCards = await mapCards(kwData.films || []);
     } else {
       let kpUrl = `/api/v2.2/films?order=NUM_VOTE&page=${page}`;
       if (q) kpUrl += `&keyword=${encodeURIComponent(q)}`;
@@ -256,7 +304,7 @@ app.get('/api/search', async (req, res) => {
         }
       }
       const data = await kpFetch(kpUrl, 5 * 60 * 1000);
-      kwCards = (data.items || []).map(mapCard).filter(Boolean);
+      kwCards = await mapCards(data.items || []);
     }
 
     const seen = new Set();
@@ -288,12 +336,47 @@ app.get('/api/discover', async (req, res) => {
 
     const data = await kpFetch(kpUrl);
     res.setHeader('Cache-Control', 'public, max-age=300');
-    res.json((data.items || []).map(mapCard).filter(Boolean));
+    res.json(await mapCards(data.items || []));
   } catch (e) {
     console.error('[discover error]', e.message);
     res.status(500).json({ error: 'Ошибка загрузки жанров Кинопоиска' });
   }
 });
+
+// Keep the episode catalogue available even when a movie card was cached
+// before its season data had loaded or the user opened playback immediately.
+async function loadSeasonCatalogue(id, film) {
+  if (!/^\d+$/.test(String(id))) return [];
+  try {
+    const data = film || await kpFetch(`/api/v2.2/films/${id}`, 60 * 60 * 1000);
+    if (!data || !(data.serial === true || ['TV_SERIES', 'MINI_SERIES', 'TV_SHOW'].includes(data.type))) return [];
+    const result = await kpFetch(`/api/v2.2/films/${id}/seasons`, 60 * 60 * 1000);
+    if (!Array.isArray(result?.items)) return [];
+    const today = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).format(new Date());
+    return result.items.flatMap(season => {
+      const number = Number(season.number);
+      if (!Number.isInteger(number) || number < 0 || !Array.isArray(season.episodes)) return [];
+      const released = new Set();
+      const unreleased = new Set();
+      for (const episode of season.episodes) {
+        const episodeNumber = Number(episode.episodeNumber);
+        if (!Number.isInteger(episodeNumber) || episodeNumber < 1) continue;
+        const date = episode.releaseDate;
+        if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && date > today) {
+          unreleased.add(episodeNumber);
+        } else {
+          released.add(episodeNumber);
+        }
+      }
+      const episodes = [...released].filter(episode => !unreleased.has(episode)).sort((a, b) => a - b);
+      return [{ number, episodes, unreleased: [...unreleased].sort((a, b) => a - b) }];
+    }).sort((a, b) => a.number - b.number);
+  } catch {
+    return [];
+  }
+}
 
 app.get('/api/movie', async (req, res) => {
   try {
@@ -311,6 +394,8 @@ app.get('/api/movie', async (req, res) => {
       kpFetch(`/api/v1/staff?filmId=${rawId}`, 60 * 60 * 1000).catch(() => [])
     ]);
 
+    const seasons = await loadSeasonCatalogue(rawId, data);
+
     let directors = [];
     let actors = [];
     if (Array.isArray(staffData)) {
@@ -318,11 +403,12 @@ app.get('/api/movie', async (req, res) => {
       actors = staffData.filter(s => s.professionKey === 'ACTOR').slice(0, 8).map(s => s.nameRu || s.nameEn).filter(Boolean);
     }
 
-    const ratingKp = formatRating(data.ratingKinopoisk);
-    const ratingImdb = formatRating(data.ratingImdb);
-    const rating = ratingKp || ratingImdb || formatRating(data.ratingAwait) || '';
+    const ratingKp = audienceRating(data.ratingKinopoisk);
+    const ratingImdb = audienceRating(data.ratingImdb);
+    const rating = ratingKp || ratingImdb || '';
+    const release = await completeReleaseMetadata({ id: rawId, year: data.year, rating, ...releaseMetadata(data) });
 
-    res.setHeader('Cache-Control', 'public, max-age=600');
+    res.setHeader('Cache-Control', 'no-cache');
     res.json({
       id: String(data.kinopoiskId || rawId),
       provider: 'kinopoisk',
@@ -335,6 +421,9 @@ app.get('/api/movie', async (req, res) => {
       rating,
       ratingKp,
       ratingImdb,
+      releaseDate: release.releaseDate,
+      productionStatus: release.productionStatus,
+      awaitingRating: release.awaitingRating,
       ratingKpCount: data.ratingKinopoiskVoteCount || 0,
       ratingImdbCount: data.ratingImdbVoteCount || 0,
       countries: data.countries?.map(c => c.country).join(', ') || '',
@@ -342,7 +431,8 @@ app.get('/api/movie', async (req, res) => {
       directors: directors.join(', '),
       actors: actors.join(', '),
       url: `/movie/${data.kinopoiskId || rawId}`,
-      videoSources: []
+      videoSources: [],
+      seasons
     });
   } catch (e) {
     console.error(`[movie] Error fetching ID ${req.query.id || req.query.url}:`, e.message);
@@ -350,23 +440,33 @@ app.get('/api/movie', async (req, res) => {
   }
 });
 
-// ── API для получения источников видео (только Kinogo и HDRezka через Crawl4AI) ──
+// ── API для получения источников видео ──
 app.get('/api/video-sources', async (req, res) => {
   try {
-    const { title = '', originalTitle = '', year = '' } = req.query;
+    const { id = '', title = '', originalTitle = '', year = '' } = req.query;
+    res.setHeader('Cache-Control', 'no-store');
+    const ownSources = await getOwnMediaSources(String(id));
+    if (ownSources.length) return res.json({ sources: ownSources, seasons: await loadSeasonCatalogue(id) });
     if (!title && !originalTitle) {
       return res.status(400).json({ error: 'Требуется название фильма' });
     }
-    res.setHeader('Cache-Control', 'no-store');
-    const result = await hdrezka.resolveSources({ title, originalTitle, year });
-    res.json(result);
+    const [result, seasons] = await Promise.all([
+      hdrezka.resolveSources({ title, originalTitle, year }),
+      loadSeasonCatalogue(id)
+    ]);
+    res.json({ ...result, seasons });
   } catch (e) {
     console.error('[video-sources] Error:', e.message);
     res.status(502).json({ error: 'Ошибка загрузки источников Kinogo / HDRezka', details: e.message });
   }
 });
 
+app.get('/api/downloads', handleDownloadList);
+app.get('/api/download', handleDownload);
+
 app.all('/api/player-proxy', express.raw({ type: '*/*', limit: '2mb' }), handlePlayerProxy);
+
+app.get('/api/tv-player', handleTvPlayer);
 
 app.get('/api/hdrezka/image', async (req, res) => {
   const imgPath = req.query.path;

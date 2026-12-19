@@ -1,6 +1,7 @@
 'use strict';
 const { app, BrowserWindow, Menu, dialog, shell, utilityProcess } = require('electron');
 const path = require('node:path');
+const fs = require('node:fs/promises');
 let backend;
 let mainWindow;
 let closing = false;
@@ -17,9 +18,14 @@ function fail(error) {
 }
 
 async function start() {
+  const data = app.getPath('userData');
+  const mediaRoot = process.env.CINEGRAM_MEDIA_ROOT || path.join(data, 'media');
+  await fs.mkdir(mediaRoot, { recursive: true });
   const url = await new Promise((resolve, reject) => {
     backend = utilityProcess.fork(path.join(__dirname, '../bundle/backend.cjs'), [], {
-      env: { ...process.env, CINEGRAM_EMBEDDED: '1' }, stdio: 'pipe', serviceName: 'CineGram Local Backend'
+      env: { ...process.env, CINEGRAM_EMBEDDED: '1', CINEGRAM_MEDIA_ROOT: mediaRoot,
+        CINEGRAM_MEDIA_CATALOG: process.env.CINEGRAM_MEDIA_CATALOG || path.join(data, 'media-sources.json') },
+      stdio: 'pipe', serviceName: 'CineGram Local Backend'
     });
     backend.stdout?.on('data', data => process.stdout.write(data));
     backend.stderr?.on('data', data => process.stderr.write(data));

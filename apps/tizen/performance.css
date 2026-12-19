@@ -1,0 +1,8 @@
+/* The TV GPU is more constrained than a desktop browser. */
+#ascii-canvas, #intro-matrix-canvas { display: none !important; }
+.shimmer { animation: none !important; background: var(--bg3); }
+*, *::before, *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+.search-overlay { background: rgba(8, 8, 12, .96); }

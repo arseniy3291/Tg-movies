@@ -4,17 +4,17 @@
 
 ## Скачать приложение
 
-Все файлы и инструкция доступны на **[странице релизов CineGram](https://github.com/arseniy3291/Tg-movies/releases)**. Изменения версии 1.1 описаны в [примечаниях к релизу](docs/releases/v1.1.0-apps.md).
+Все файлы и инструкция доступны на **[странице релизов CineGram](https://github.com/arseniy3291/Tg-movies/releases)**. Изменения версии 1.1 описаны в [примечаниях к релизу](docs/releases/v1.1.1-apps.md).
 
 | Платформа | Скачать |
 | --- | --- |
-| macOS — Apple Silicon (M1 и новее) | [DMG](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.0-apps/CineGram-macOS-AppleSilicon.dmg) |
-| macOS — Intel | [DMG](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.0-apps/CineGram-macOS-Intel.dmg) |
-| Windows x64 | [Установщик EXE](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.0-apps/CineGram-Windows-x64.exe) |
-| Linux x64 | [AppImage](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.0-apps/CineGram-Linux-x64.AppImage) · [DEB](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.0-apps/CineGram-Linux-x64.deb) |
-| Android 8 и новее | [Тестовый APK](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.0-apps/CineGram-Android-preview.apk) |
-| Android TV / Google TV | [Тестовый APK для ТВ](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.0-apps/CineGram-Android-TV-preview.apk) |
-| iPhone / iPad — iOS 16 и новее | [Неподписанный IPA](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.0-apps/CineGram-iOS-unsigned.ipa) · [Как установить](apps/ios/README.md) |
+| macOS — Apple Silicon (M1 и новее) | [DMG](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.1-apps/CineGram-macOS-AppleSilicon.dmg) |
+| macOS — Intel | [DMG](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.1-apps/CineGram-macOS-Intel.dmg) |
+| Windows x64 | [Установщик EXE](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.1-apps/CineGram-Windows-x64.exe) |
+| Linux x64 | [AppImage](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.1-apps/CineGram-Linux-x64.AppImage) · [DEB](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.1-apps/CineGram-Linux-x64.deb) |
+| Android 8 и новее | [Тестовый APK](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.1-apps/CineGram-Android-preview.apk) |
+| Android TV / Google TV | [Тестовый APK для ТВ](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.1-apps/CineGram-Android-TV-preview.apk) |
+| iPhone / iPad — iOS 16 и новее | [Неподписанный IPA](https://github.com/arseniy3291/Tg-movies/releases/download/v1.1.1-apps/CineGram-iOS-unsigned.ipa) · [Как установить](apps/ios/README.md) |
 
 Это предварительные сборки. Сборки Mac и Windows распространяются без платных сертификатов подписи и нотариализации. Android APK подписаны тестовым debug-ключом; для обновления должен совпадать ключ предыдущей версии. Автоматическое обновление пока отсутствует.
 

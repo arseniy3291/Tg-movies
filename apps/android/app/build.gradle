@@ -3,7 +3,7 @@ android {
     namespace 'app.cinegram'
     compileSdk 35
     buildToolsVersion '35.0.0'
-    defaultConfig { applicationId 'app.cinegram'; minSdk 26; targetSdk 35; versionCode 3; versionName '1.1.0' }
+    defaultConfig { applicationId 'app.cinegram'; minSdk 26; targetSdk 35; versionCode 4; versionName '1.1.1' }
     flavorDimensions += 'device'
     productFlavors {
         phone { dimension 'device' }

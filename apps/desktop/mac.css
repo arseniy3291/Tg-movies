@@ -1,0 +1,41 @@
+/* Native traffic lights sit within the existing CineGram header. */
+html.cinegram-mac {
+  --mac-controls-space: 96px;
+  --hdr-h: 64px;
+}
+html.cinegram-mac .header {
+  height: var(--hdr-h);
+  padding-left: var(--mac-controls-space);
+  background: var(--bg);
+  -webkit-app-region: drag;
+}
+html.cinegram-mac :is(.header-logo, .header-actions, .header button, .movie-top-bar button) {
+  -webkit-app-region: no-drag;
+}
+html.cinegram-mac .movie-top-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  min-height: var(--hdr-h);
+  padding: 8px 16px 8px var(--mac-controls-space);
+  background: var(--bg);
+  -webkit-app-region: drag;
+}
+html.cinegram-mac .search-overlay { padding-top: var(--hdr-h); background: var(--glass); }
+
+/* Keep the existing visual style without continuously compositing translucent
+   layers over the animated catalogue background or every film card. */
+html.cinegram-mac :is(.header, .hdr-icon-btn, .bottom-nav, .search-overlay, .genre-chip,
+                       .modern-segmented-control, .card-rtg, .card-watchlist-btn, .setting-card) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html.cinegram-mac :is(.hero-banner, #ascii-canvas, .movie-card, .movie-card img, .genre-chip, .fade-up) {
+  will-change: auto;
+}
+html.cinegram-mac .movie-card:not(:hover):not(:active) { transform: none; }
+html.cinegram-mac .splash-title { animation: none; }
+html.cinegram-mac .movie-backdrop { filter: brightness(.25); }
+html.cinegram-mac .shimmer { animation: none; }
+html.cinegram-mac .intro-logo::before,
+html.cinegram-mac .intro-logo::after { animation: none; }

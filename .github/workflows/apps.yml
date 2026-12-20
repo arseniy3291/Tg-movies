@@ -30,6 +30,12 @@ jobs:
       - run: npm --prefix apps run ${{ matrix.command }} -- --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Verify macOS signatures
+        if: runner.os == 'macOS'
+        run: |
+          for bundle in apps/dist/mac*/CineGram.app; do
+            codesign --verify --deep --strict --verbose=2 "$bundle"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: release-CineGram-${{ matrix.os }}

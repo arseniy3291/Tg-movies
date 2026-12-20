@@ -5,6 +5,7 @@ function escapeHtml(value) {
 }
 
 const isNativeIPad = document.documentElement.classList.contains('cinegram-ipad');
+const isNativeMac = document.documentElement.classList.contains('cinegram-mac');
 
 // ── Telegram WebApp ───────────────────────────────────────────
 const tg = window.Telegram?.WebApp;
@@ -16,25 +17,26 @@ if (tg) { tg.ready(); tg.expand(); }
 (function initAsciiBanner() {
   const banner = document.getElementById('hero');
   const canvas = document.getElementById('ascii-canvas');
-  if (!banner || !canvas || isNativeIPad) return;
+  if (!banner || !canvas) return;
 
   const ctx = canvas.getContext('2d');
   const chars = '░▒▓█▀▄▌▐│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@#$%&*';
   
-  const resScale = 1.0;
-  const fontSize = 20; 
+  const resScale = isNativeMac || isNativeIPad ? 0.65 : 1.0;
+  const fontSize = (isNativeIPad ? 22 : 20) * resScale;
   let columns = [];
   let mouse = { x: -1000, y: -1000 };
   const glowRadius = 240;
   
   let lastTime = 0;
-  const fps = 30;
+  const fps = isNativeIPad ? 15 : isNativeMac ? 20 : 30;
   const interval = 1000 / fps;
-  let isCanvasVisible = true;
+  let isCanvasVisible = false;
   let animFrameId = null;
 
   function resize() {
     const rect = banner.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
     canvas.width = rect.width * resScale;
     canvas.height = rect.height * 1.4 * resScale;
     initColumns();
@@ -44,7 +46,7 @@ if (tg) { tg.ready(); tg.expand(); }
     columns = [];
     const colCount = Math.floor(canvas.width / (fontSize * 0.85)); 
     for (let i = 0; i < colCount; i++) {
-      const dropCount = 3 + Math.floor(Math.random() * 4);
+      const dropCount = isNativeIPad ? 2 + Math.floor(Math.random() * 3) : 3 + Math.floor(Math.random() * 4);
       for (let d = 0; d < dropCount; d++) {
         columns.push({
           x: i * (fontSize * 0.85),
@@ -58,7 +60,7 @@ if (tg) { tg.ready(); tg.expand(); }
   }
 
   function draw(timestamp) {
-    if (!isCanvasVisible) {
+    if (!isCanvasVisible || document.hidden || document.body.classList.contains('low-power-mode')) {
       animFrameId = null;
       return;
     }
@@ -67,7 +69,10 @@ if (tg) { tg.ready(); tg.expand(); }
     const delta = timestamp - lastTime;
     if (delta < interval) return;
     lastTime = timestamp - (delta % interval);
+    paintFrame();
+  }
 
+  function paintFrame() {
     const isLight = document.body.classList.contains('light-theme');
 
     ctx.fillStyle = isLight ? 'rgba(243, 244, 248, 0.35)' : 'rgba(8, 8, 8, 0.25)';
@@ -77,7 +82,7 @@ if (tg) { tg.ready(); tg.expand(); }
     const r2 = glowRadius * glowRadius;
 
     for (const drop of columns) {
-      drop.y += drop.speed;
+      drop.y += drop.speed * (isNativeIPad ? 30 / fps : 1);
 
       if (drop.y > canvas.height + fontSize) {
         drop.y = -fontSize;
@@ -94,7 +99,7 @@ if (tg) { tg.ready(); tg.expand(); }
       
       let alpha, r, g, b;
       
-      if (distSq < r2) {
+      if (!isNativeIPad && distSq < r2) {
         const glowFactor = 1 - Math.sqrt(distSq) / glowRadius;
         alpha = Math.min(1, drop.baseAlpha + glowFactor * 0.85);
         r = 229;
@@ -114,36 +119,76 @@ if (tg) { tg.ready(); tg.expand(); }
     }
   }
 
-  // Pause loop when off-screen for 0% CPU/GPU overhead
-  const bannerObs = new IntersectionObserver((entries) => {
-    entries.forEach(entry => {
-      isCanvasVisible = entry.isIntersecting;
-      if (isCanvasVisible && !animFrameId) {
-        lastTime = performance.now();
-        animFrameId = requestAnimationFrame(draw);
-      }
-    });
+  // Respect the system preference for reduced motion.
+  if ((isNativeMac || isNativeIPad) && matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    let resizeTimer;
+    let lastSize = '';
+    function paintStill() {
+      const { width, height } = banner.getBoundingClientRect();
+      if (!width || !height) return;
+      const light = document.body.classList.contains('light-theme');
+      const size = `${width}:${height}:${light}`;
+      if (size === lastSize) return;
+      lastSize = size;
+      resize();
+      ctx.fillStyle = light ? '#f3f4f8' : '#080808';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      for (let frame = 0; frame < 8; frame++) paintFrame();
+    }
+    new ResizeObserver(() => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(paintStill, 120);
+    }).observe(banner);
+    new MutationObserver(paintStill).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    paintStill();
+    return;
+  }
+
+  // Paint only while the background is visible, including after switching tabs.
+  function updateAnimation() {
+    const running = isCanvasVisible && !document.hidden && !document.body.classList.contains('low-power-mode');
+    if (!running) {
+      cancelAnimationFrame(animFrameId);
+      animFrameId = null;
+    } else if (!animFrameId) {
+      lastTime = performance.now();
+      animFrameId = requestAnimationFrame(draw);
+    }
+  }
+  const bannerObs = new IntersectionObserver(entries => {
+    isCanvasVisible = entries[0].isIntersecting;
+    updateAnimation();
   }, { threshold: 0.01 });
+  bannerObs.observe(canvas);
+  document.addEventListener('visibilitychange', updateAnimation);
 
-  bannerObs.observe(banner);
+  if (!isNativeIPad) {
+    banner.addEventListener('mousemove', e => {
+      const rect = banner.getBoundingClientRect();
+      mouse.x = e.clientX - rect.left;
+      mouse.y = e.clientY - rect.top;
+    });
+    banner.addEventListener('touchmove', e => {
+      const rect = banner.getBoundingClientRect();
+      mouse.x = e.touches[0].clientX - rect.left;
+      mouse.y = e.touches[0].clientY - rect.top;
+    });
+    banner.addEventListener('mouseleave', () => { mouse.x = -1000; mouse.y = -1000; });
+  }
 
-  banner.addEventListener('mousemove', (e) => {
-    const rect = banner.getBoundingClientRect();
-    mouse.x = e.clientX - rect.left;
-    mouse.y = e.clientY - rect.top;
-  });
-  banner.addEventListener('touchmove', (e) => {
-    const rect = banner.getBoundingClientRect();
-    mouse.x = e.touches[0].clientX - rect.left;
-    mouse.y = e.touches[0].clientY - rect.top;
-  });
-  banner.addEventListener('mouseleave', () => { mouse.x = -1000; mouse.y = -1000; });
-
-  window.addEventListener('resize', resize);
-  resize();
-  ctx.fillStyle = 'rgb(8, 8, 8)';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  animFrameId = requestAnimationFrame(draw);
+  // Resize only when the actual hero area changes (including iPad split view).
+  let lastWidth = 0;
+  let lastHeight = 0;
+  new ResizeObserver(() => {
+    const { width, height } = banner.getBoundingClientRect();
+    if (!width || !height || (width === lastWidth && height === lastHeight)) return;
+    lastWidth = width; lastHeight = height;
+    resize();
+    ctx.fillStyle = document.body.classList.contains('light-theme') ? '#f3f4f8' : '#080808';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    paintFrame();
+  }).observe(banner);
+  new MutationObserver(updateAnimation).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 })();
 
 // ── История ───────────────────────────────────────────────────
@@ -463,9 +508,9 @@ function isUpcomingMovie(movie) {
   const now = new Date();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   if (Number(movie.year) > now.getFullYear()) return true;
-  if ([movie.ratingKp, movie.ratingImdb].some(rating => Number(rating) > 0) || (!movie.awaitingRating && Number(movie.rating) > 0)) return false;
   if (['ANNOUNCED', 'PRE_PRODUCTION', 'FILMING', 'POST_PRODUCTION'].includes(movie.productionStatus)) return true;
-  if (movie.releaseDate) return movie.releaseDate > today;
+  if (movie.releaseDate && /^\d{4}-\d{2}-\d{2}$/.test(movie.releaseDate)) return movie.releaseDate > today;
+  if ([movie.ratingKp, movie.ratingImdb].some(rating => Number(rating) > 0) || (!movie.awaitingRating && Number(movie.rating) > 0)) return false;
   return movie.awaitingRating === true;
 }
 
@@ -580,7 +625,7 @@ async function loadPopular(reset = false) {
       });
       catalogEnded = fresh.length === 0;
       State.page++;
-      unique.push(...fresh.filter(m => !isUpcomingMovie(m)));
+      unique.push(...fresh.filter(m => Number(m.ratingKp) > 0 && !isUpcomingMovie(m)));
     } while (unique.length < 4 && !catalogEnded);
 
     if (reset) popularGrid.innerHTML = '';
@@ -1180,13 +1225,14 @@ function makePlayerLoader() {
   return loader;
 }
 
-function showPlayerError(container, player, notFound) {
+function showPlayerError(container, player, notFound, message) {
   const state = document.createElement('div');
   state.className = 'player-error-state';
   state.setAttribute('role', 'alert');
   state.innerHTML = notFound
     ? '<div class="player-error-panel"><strong>ERROR 404</strong><span>Фильм не найден</span></div>'
     : '<div class="player-error-panel"><strong>ERROR</strong><span>Не удалось загрузить плеер</span></div>';
+  if (message) state.querySelector('span').textContent = message;
   player.replaceChildren(state);
   player.setAttribute('aria-busy', 'false');
   container.dataset.playerState = 'error';
@@ -1207,6 +1253,10 @@ function stopPlayer() {
   }
 }
 
+// Keep only the last successful iOS lookup in memory. An interrupted connection
+// should not force another provider search when the user presses Retry.
+let lastIOSLookup;
+
 async function launchKinobox() {
   const movie = State.currentMovie;
   if (!movie) return;
@@ -1225,8 +1275,8 @@ async function launchKinobox() {
     player.setAttribute('aria-busy', String(state === 'loading'));
   }
 
-  function showError(notFound) {
-    showPlayerError(container, player, notFound);
+  function showError(notFound, message) {
+    showPlayerError(container, player, notFound, message);
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.className = 'source-btn';
@@ -1244,10 +1294,10 @@ async function launchKinobox() {
       resume: sources[0].localFile ? null : State.history[movie.url],
       makeLoader: makePlayerLoader,
       onState: setState,
-      onError: notFound => {
+      onError: (notFound, message) => {
         if (!isCurrent()) return;
         closeCinegramPlayer();
-        showError(notFound);
+        showError(notFound, message);
       },
       onProgress: sources[0].localFile ? null : progress => upsertHist({
         url: movie.url, id: movie.id, title: movie.title, poster: movie.poster, rating: movie.rating,
@@ -1272,17 +1322,37 @@ async function launchKinobox() {
     const params = new URLSearchParams({
       id: movie.id || '', title: movie.title || '', originalTitle: movie.originalTitle || '', year: movie.year || ''
     });
+    const ios = document.documentElement.matches('.cinegram-iphone, .cinegram-ipad');
+    const key = params.toString();
+    if (ios && lastIOSLookup?.key === key && Date.now() < lastIOSLookup.expires) {
+      const cached = lastIOSLookup;
+      lastIOSLookup = undefined; // A further retry must resolve fresh links.
+      return mount(cached.sources, cached.seasons);
+    }
     const response = await fetch('/api/video-sources?' + params, { signal: lookup.signal, cache: 'no-store' });
     if (!response.ok) throw Object.assign(new Error('Ошибка источника'), { status: response.status });
     const result = await response.json();
-    if (!isCurrent() || lookup.signal.aborted) return;
+    if (!isCurrent()) return;
+    if (lookup.signal.aborted) return showError(false, 'Источник видео не ответил вовремя. Попробуй отключить VPN или сменить VPN-сервер.');
     const sources = window.CinegramPlayer.supportedSources(result.sources);
     const seasons = Array.isArray(result.seasons) && result.seasons.length ? result.seasons :
       State.currentMovie?.id === movie.id ? State.currentMovie.seasons || movie.seasons : movie.seasons;
-    if (sources.length) mount(sources, seasons);
-    else showError(true);
+    if (sources.length) {
+      if (ios && sources.every(source => source.type === 'iframe')) {
+        lastIOSLookup = { key, sources, seasons, expires: Date.now() + 5 * 60 * 1000 };
+      }
+      mount(sources, seasons);
+    } else if (result.lookupStatus === 'unavailable') {
+      const reasons = {
+        timeout: 'Источник видео не ответил вовремя. Попробуй отключить VPN или сменить VPN-сервер.',
+        secureConnection: 'Не удалось установить защищённое соединение с источником',
+        offline: 'Нет подключения к интернету',
+        denied: 'Источник отказал в доступе к видео'
+      };
+      showError(false, Object.hasOwn(reasons, result.lookupError) ? reasons[result.lookupError] : 'Источник видео недоступен');
+    } else showError(true);
   } catch (error) {
-    if (isCurrent() && !activeCinegramPlayer) showError(error.status === 404);
+    if (isCurrent() && !activeCinegramPlayer) showError(error.status === 404, lookup.signal.aborted ? 'Источник видео не ответил вовремя. Попробуй отключить VPN или сменить VPN-сервер.' : undefined);
   } finally {
     clearTimeout(timeout);
     if (playerLookup === lookup) playerLookup = null;
@@ -1494,7 +1564,7 @@ function initSettingsEvents() {
 }
 
 function initAutoPerformanceDetector() {
-  if (isNativeIPad) return;
+  if (isNativeIPad || isNativeMac) return;
   // Если пользователь сам вручную определил настройку — автовыбор не переопределяет ее
   if (localStorage.getItem('cfg_low_power') !== null) return;
 
@@ -1554,11 +1624,6 @@ function initCinegramIntro() {
   const progressBar  = byId('intro-progress-bar');
 
   if (!container) return;
-  if (isNativeIPad) {
-    container.remove();
-    return;
-  }
-
   // Если интро уже просмотрено в этой сессии — быстро скрываем
   if (sessionStorage.getItem('cinegram_intro_seen') === 'true') {
     container.classList.add('dismissed');
@@ -1582,8 +1647,17 @@ function initCinegramIntro() {
     resizeIntroMatrix();
     window.addEventListener('resize', resizeIntroMatrix);
 
-    function drawIntroMatrix() {
-      if (container.classList.contains('dismissed')) return;
+    let lastIntroFrame = 0;
+    function drawIntroMatrix(timestamp = 0) {
+      if (container.classList.contains('dismissed')) {
+        window.removeEventListener('resize', resizeIntroMatrix);
+        return;
+      }
+      if ((isNativeMac || isNativeIPad) && timestamp - lastIntroFrame < 50) {
+        requestAnimationFrame(drawIntroMatrix);
+        return;
+      }
+      lastIntroFrame = timestamp;
       ctx.fillStyle = 'rgba(5, 5, 5, 0.08)';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.font = `${fontSize}px monospace`;
@@ -1597,11 +1671,11 @@ function initCinegramIntro() {
         if (Math.random() > 0.975) {
           ctx.fillStyle = '#ffffff';
           ctx.shadowColor = '#ff1a1a';
-          ctx.shadowBlur = 12;
+          ctx.shadowBlur = (isNativeMac || isNativeIPad) ? 0 : 12;
         } else {
           ctx.fillStyle = '#ff1a1a';
           ctx.shadowColor = 'rgba(255, 26, 26, 0.6)';
-          ctx.shadowBlur = 8;
+          ctx.shadowBlur = (isNativeMac || isNativeIPad) ? 0 : 8;
         }
         ctx.fillText(ch, x, y);
         ctx.shadowBlur = 0;

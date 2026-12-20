@@ -8,7 +8,11 @@ public struct LocalRequest {
     public let headers: [String: String]
     public let body: Data
     public init(method: String = "GET", target: String, headers: [String: String] = [:], body: Data = Data()) {
-        let url = URLComponents(string: "http://127.0.0.1" + target)
+        var url = URLComponents(string: "http://127.0.0.1" + target)
+        // URLSearchParams encodes spaces as + and literal plus signs as %2B.
+        if url?.path == "/api/video-sources", let query = url?.percentEncodedQuery {
+            url?.percentEncodedQuery = query.replacingOccurrences(of: "+", with: "%20")
+        }
         self.method = method; self.path = url?.path ?? "/"
         self.query = (url?.queryItems ?? []).reduce(into: [:]) { $0[$1.name] = $1.value ?? "" }
         self.headers = headers; self.body = body
@@ -31,8 +35,8 @@ public final class LocalServer {
     private let queue = DispatchQueue(label: "app.cinegram.http", attributes: .concurrent)
     private var listener: NWListener?
     private let api: CinemaAPI
-    public init(resources: URL, metadataKey: String, shield: String) {
-        api = CinemaAPI(resources: resources, metadataKey: metadataKey, shield: shield)
+    public init(resources: URL, metadataKey: String, shield: String, mediaCatalogue: URL? = nil) {
+        api = CinemaAPI(resources: resources, metadataKey: metadataKey, shield: shield, mediaCatalogue: mediaCatalogue)
     }
     public func start(completion: @escaping (Result<Void, Error>) -> Void) throws {
         let parameters = NWParameters.tcp

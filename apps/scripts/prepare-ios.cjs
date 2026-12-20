@@ -15,16 +15,13 @@ const root = path.resolve(__dirname, '../..');
   const publicDir = path.join(root, 'public');
   await fs.rm(path.join(resources, 'public'), { recursive: true, force: true });
   await fs.cp(publicDir, path.join(resources, 'public'), { recursive: true, filter: source => source !== path.join(publicDir, 'media') });
-  await fs.copyFile(path.join(root, 'apps/ios/Vendor/UnionTabView/LICENSE'), path.join(resources, 'UnionTabView-LICENSE.txt'));
+  await fs.rm(path.join(resources, 'UnionTabView-LICENSE.txt'), { force: true });
   // Native startup must not wait for Telegram or remote font services.
   const nativeIndex = path.join(resources, 'public/index.html');
-  for (const name of ['ipad.css', 'iphone-glass.css', 'iphone-glass.js']) {
-    await fs.copyFile(path.join(root, 'apps/ios/Support', name), path.join(resources, 'public', name));
-  }
+  await fs.copyFile(path.join(root, 'apps/ios/Support/layout.css'), path.join(resources, 'public/layout.css'));
   const html = await fs.readFile(nativeIndex, 'utf8');
   await fs.writeFile(nativeIndex, html
-    .replace('</head>', '<link rel=\"stylesheet\" href=\"/ipad.css\"/>\n<link rel=\"stylesheet\" href=\"/iphone-glass.css\"/>\n</head>')
-    .replace('</body>', '<script src=\"/iphone-glass.js\"></script>\n</body>')
+    .replace('</head>', '<script>if (window.cinegramNativeDevice === "cinegram-ipad" || window.cinegramNativeDevice === "cinegram-iphone") document.documentElement.classList.add(window.cinegramNativeDevice);</script>\n<link rel="stylesheet" href="/layout.css"/>\n</head>')
     .replace(/<script\b[^>]*\bsrc=["']https:\/\/telegram\.org\/js\/telegram-web-app\.js["'][^>]*>\s*<\/script>/gi, '')
     .replace(/<link\b[^>]*\bhref=["']https:\/\/fonts\.(?:googleapis|gstatic)\.com[^"']*["'][^>]*>/gi, ''));
   const helper = path.join(root, 'apps/bundle/ios-shield-helper.cjs');

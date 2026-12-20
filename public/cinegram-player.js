@@ -338,11 +338,13 @@
     frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
     frame.tabIndex = -1;
     frame.setAttribute('aria-hidden', 'true');
-    frame.src = source.url;
-    root.append(frame);
+    const ios = document.documentElement.matches('.cinegram-iphone, .cinegram-ipad');
+    let emptyResponses = 0;
     let stopped = false;
     let timer;
     let attempted;
+    let attemptedSrc;
+    let interrupted = 0;
     let observer;
     const stop = () => {
       stopped = true;
@@ -355,11 +357,26 @@
       const doc = frame.contentDocument;
       if (!doc) return fail(false);
       const status = frame.contentWindow.performance.getEntriesByType('navigation')[0]?.responseStatus;
+      // WebKit can render a failed navigation as an empty document without
+      // exposing responseStatus. Only retry before a player has initialized.
+      const empty = !doc.body?.textContent?.trim() && !doc.querySelector('script, iframe, video');
+      if (ios && empty && (!status || status === 422 || status >= 500)) {
+        if (emptyResponses < 2) {
+          const delay = emptyResponses === 0 ? 1200 : 3200;
+          emptyResponses++;
+          timer = setTimeout(() => {
+            if (!stopped) frame.src = source.url;
+          }, delay);
+          return;
+        }
+        return fail(false, false, 'Источник вернул пустой ответ. Проверь подключение и повтори попытку.');
+      }
       if (status >= 400) return fail(status === 404);
       const video = doc.querySelector('video');
       if (video?.error || doc.querySelector('.error_message__btn')?.getClientRects().length) return fail(true);
       if (!video && /недоступен в вашем регионе|фильм не найден/i.test(doc.body?.innerText || '')) return fail(true);
       if (video && video.readyState >= 2 && video.videoWidth) {
+        frame.onload = null;
         const style = doc.querySelector('style[data-cg-video]') || doc.createElement('style');
         style.setAttribute('data-cg-video', '');
         style.textContent = `
@@ -384,19 +401,33 @@
         ready(video);
         return;
       }
-      if (video && attempted !== video) {
+      // Some players replace the source on the same element while play() is pending.
+      // WebKit cancels that promise with AbortError before it has decoded a frame.
+      const src = video && (video.currentSrc || video.src);
+      if (video && (attempted !== video || attemptedSrc !== src)) {
         attempted = video;
+        attemptedSrc = src;
         video.playsInline = true;
         video.preload = 'auto';
         if (isProbing()) video.muted = true;
-        video.play().catch(() => {});
+        video.play().catch(error => {
+          if (stopped || attempted !== video || attemptedSrc !== src) return;
+          if (error.name === 'AbortError' && interrupted < 3) {
+            interrupted++;
+            attempted = null;
+          }
+        });
       }
       timer = setTimeout(inspect, 180);
     }
-    frame.addEventListener('load', () => {
-      if (!stopped) inspect();
-    }, { once: true });
+    frame.onload = () => {
+      if (stopped) return;
+      clearTimeout(timer);
+      inspect();
+    };
     frame.onerror = () => { if (!stopped) fail(false); };
+    frame.src = source.url;
+    root.append(frame);
     return stop;
   }
 
@@ -445,12 +476,16 @@
     let waitingForNetwork = false;
     let recovering = false;
     let autoplayIntent = true;
-    let checkingQuality = true;
+    const iosDevice = document.documentElement.matches('.cinegram-iphone, .cinegram-ipad');
+    const iosDirectCatalogue = iosDevice && sources.every(source => getStreams(source).length);
+    // Native HLS already adapts quality; iOS may defer decoding until a real play gesture.
+    let checkingQuality = !iosDirectCatalogue;
     let parked = null;
     let qualityNoticeTimer;
     const networkListeners = new AbortController();
     let disposed = false;
     let missing = true;
+    let sourceError;
     let resume = saved;
     let root;
     const preferences = loadPreferences();
@@ -637,7 +672,7 @@
       }
       if (index >= sources.length) {
         if (checkingQuality && parked) return useParked();
-        return onError(missing);
+        return onError(missing, sourceError);
       }
       const source = sources[index++];
       const probing = checkingQuality;
@@ -645,11 +680,13 @@
       let decisionPending = false;
       let startedAfterProbe = false;
       let lastNoticeHeight = null;
+      let extendedStartup = false;
       const key = resume ? JSON.parse(savedMediaKey(resume)) : [];
       const target = resume ? { ...resume, version: key[0], season: key[1], episode: key[2], quality: resume.quality || preferences.quality } : null;
       const restore = { target, done: !target, attempted: new Set() };
-      function fail(notFound, networkError = false) {
+      function fail(notFound, networkError = false, message) {
         if (disposed || attempt !== activeAttempt || recovering) return;
+        if (message) sourceError = message;
         if (!notFound && (navigator.onLine === false || (networkError && hasFrame && retryCount < 2))) {
           recovering = true;
           waitingForNetwork = navigator.onLine === false;
@@ -678,13 +715,27 @@
             connectionNotice('Нет подключения к интернету');
           } else if (!recovering) {
             const timeout = checkingQuality && (parked || index < sources.length) ? 7500 : 15000;
-            deadline = setTimeout(() => {
-              if (checkingQuality && parked) tryNext();
-              else if (current) current.failStream(false, true);
-              else fail(false, true);
-            }, timeout);
+            function expire() {
+              if (disposed || attempt !== activeAttempt || !loading) return;
+              if (checkingQuality && parked) return tryNext();
+              if (current) return current.failStream(false, true);
+              // A slow embedded page can consume nearly the entire probe window
+              // before WebKit starts buffering. Allow one extension for active media.
+              if (iosDevice && !extendedStartup && source.type === 'iframe') {
+                const video = root?.querySelector('iframe')?.contentDocument?.querySelector('video');
+                if (video && !video.error && (video.currentSrc || video.src) &&
+                    (video.networkState === HTMLMediaElement.NETWORK_LOADING || video.readyState > 0)) {
+                  extendedStartup = true;
+                  deadline = setTimeout(expire, 8000);
+                  return;
+                }
+              }
+              fail(false, true, 'Источник видео не ответил вовремя. Попробуй отключить VPN или сменить VPN-сервер.');
+            }
+            deadline = setTimeout(expire, timeout);
           }
         } else if (state === 'ready') {
+          sourceError = undefined;
           if (checkingQuality) {
             const better = !parked || height > parked.height;
             const remainingCanImprove = canImprove(index, better ? height : parked.height);
@@ -791,6 +842,9 @@
 
   function createControls({ root, source, media, downloads, title, seasons, resume, restore, captureFrame, preferences, watched, setTheater, isQualityProbe, makeLoader, onState, onError, onProgress, onTarget, autoplay = true }) {
     const embedDocument = media?.ownerDocument;
+    const nativeDirect = !media && document.documentElement.matches('.cinegram-iphone, .cinegram-ipad');
+    const touchControls = document.documentElement.matches('.cinegram-iphone, .cinegram-ipad') ||
+      (!document.documentElement.classList.contains('cinegram-tv') && !/Tizen|webOS|SMART-TV/i.test(navigator.userAgent) && matchMedia('(pointer: coarse)').matches);
     function episodeNumbers(text) {
       const match = text?.match(/(\d+)\s*сезон.*?(\d+)\s*сери/i);
       return match ? { season: match[1], episode: match[2] } : null;
@@ -823,6 +877,7 @@
     const restoredTracks = new Set();
     let seeking = false;
     let loader = null;
+    let loadState = 'ready';
 
     let animation;
     let lastAnimation = 0;
@@ -835,6 +890,7 @@
     let seekFeedback;
     let pendingTap;
     let lastTap = 0;
+    let lastTapSide = 0;
     let downloadOpener;
     let downloadLookup;
     for (const child of [...root.children]) {
@@ -843,6 +899,11 @@
     root.tabIndex = 0;
     root.setAttribute('role', 'group');
     root.setAttribute('aria-label', `Видеоплеер CineGram — ${title}`);
+    root.classList.toggle('cg-touch', touchControls);
+    const backControl = `<button type="button" data-action="back" aria-label="Назад 10 секунд" title="Назад 10 секунд">${icon('back')}</button>`;
+    const forwardControl = `<button type="button" data-action="forward" aria-label="Вперёд 10 секунд" title="Вперёд 10 секунд">${icon('forward')}</button>`;
+    const centerControl = `<button class="cg-player-center" type="button" aria-label="Воспроизвести">${icon('play')}</button>`;
+    const timeLabel = '<span class="cg-player-time">00:00 / 00:00</span>';
     root.insertAdjacentHTML('beforeend', `
       ${media ? '' : '<video playsinline preload="auto"></video>'}
       <div class="cg-gesture"></div>
@@ -858,19 +919,19 @@
         <span class="cg-next-count" aria-live="polite"></span>
         <div><button type="button" data-action="next-now">Смотреть</button><button type="button" data-action="next-cancel">Отмена</button></div>
       </div>
-      <button class="cg-player-center" type="button" aria-label="Воспроизвести">${icon('play')}</button>
+      ${touchControls ? `<div class="cg-touch-transport" role="group" aria-label="Управление воспроизведением">${backControl}${centerControl}${forwardControl}</div>` : centerControl}
       <div class="cg-player-controls">
+        ${touchControls ? `<div class="cg-touch-time">${timeLabel}</div>` : ''}
         <div class="cg-timeline">
           <div class="cg-preview" hidden><div class="cg-preview-image" hidden></div><output class="cg-preview-time"></output></div>
           <input class="cg-player-seek" type="range" min="0" max="100" step="any" value="0" aria-label="Позиция воспроизведения">
         </div>
         <div class="cg-player-control-row">
           <button type="button" data-action="play" aria-label="Воспроизвести">${icon('play')}</button>
-          <button type="button" data-action="back" aria-label="Назад 10 секунд" title="Назад 10 секунд">${icon('back')}</button>
-          <button type="button" data-action="forward" aria-label="Вперёд 10 секунд" title="Вперёд 10 секунд">${icon('forward')}</button>
+          ${touchControls ? '' : backControl + forwardControl}
           <button type="button" data-action="mute" aria-label="Выключить звук">${icon('volume')}</button>
           <input class="cg-player-volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Громкость">
-          <span class="cg-player-time">00:00 / 00:00</span>
+          ${touchControls ? '' : timeLabel}
           <span class="cg-player-spacer"></span>
           <button type="button" data-action="next" aria-label="Следующая серия" title="Следующая серия" hidden>
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 4v16l12-8zM18 4h2v16h-2z"/></svg>
@@ -886,12 +947,14 @@
         </div>
       </div>
       <div class="cg-player-settings" hidden>
+        ${touchControls ? '<div class="cg-touch-settings-header"><span>Настройки</span><button type="button" data-action="settings-close" aria-label="Закрыть настройки">×</button></div>' : ''}
         <label><span>Скорость</span><select data-setting="speed" aria-label="Скорость воспроизведения"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>Обычная</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
         <label hidden><span>Субтитры</span><select data-setting="subtitles" aria-label="Субтитры"></select></label>
         <label><span>Изображение</span><select data-setting="fit" aria-label="Размер изображения"><option value="contain">Вписать</option><option value="cover">Заполнить</option></select></label>
         <label><span>Автопереход</span><select data-setting="autoplay" aria-label="Следующая серия автоматически"><option value="on">Вкл.</option><option value="off">Выкл.</option></select></label>
         <label><span>Кинотеатральный режим</span><select data-setting="theater" aria-label="Кинотеатральный режим"><option value="off">Выкл.</option><option value="on">Вкл.</option></select></label>
         <label><span>Таймер сна</span><select data-setting="sleep" aria-label="Таймер сна"><option value="0">Выкл.</option><option value="15">15 минут</option><option value="30">30 минут</option><option value="60">1 час</option></select></label>
+        ${touchControls ? `<button type="button" class="cg-touch-pip-action" data-action="pip-settings" hidden>${icon('pip')} Картинка в картинке</button>` : ''}
         <button type="button" class="cg-download-action" data-action="download-settings" aria-haspopup="dialog">${icon('download')} Скачать видео</button>
       </div>
       <div class="cg-download-dialog" role="dialog" aria-modal="true" aria-label="Скачать видео" hidden>
@@ -942,7 +1005,15 @@
     video.volume = preferences.volume;
     video.muted = preferences.muted;
     video.playbackRate = preferences.speed;
-    button('pip').hidden = !(document.pictureInPictureEnabled && video.requestPictureInPicture) && !video.webkitSetPresentationMode;
+    const pipAvailable = Boolean(document.pictureInPictureEnabled && video.requestPictureInPicture || video.webkitSetPresentationMode);
+    button('pip').hidden = !pipAvailable;
+    if (touchControls) {
+      button('pip-settings').hidden = !pipAvailable;
+      if (!downloads.length && !source.localFile) {
+        button('download').hidden = true;
+        button('download-settings').hidden = true;
+      }
+    }
 
     function selectedLabel(name) {
       const select = setting(name);
@@ -1106,11 +1177,15 @@
       const select = setting('quality');
       const heights = Array.from(select.options, option => qualityHeight(option.text));
       const decoded = Math.round(Math.max(video.videoHeight || 0, (video.videoWidth || 0) * 9 / 16));
-      return Math.max(decoded, ...heights, 0);
+      // Native adaptive HLS reports the currently decoded dimensions, not the maximum rendition.
+      if (nativeDirect && active.hls && !hls && !variantSettings.has('quality')) return qualityHeight(active.quality);
+      return Math.max(decoded, ...heights, qualityHeight(active.quality), 0);
     }
 
-    function setLoading(loading) {
-      if (disposed || loading === !!loader) return;
+    function setLoading(loading, idleState = 'ready') {
+      const state = loading ? 'loading' : idleState;
+      if (disposed || state === loadState) return;
+      loadState = state;
       if (loading && !loader) {
         captureFrame(video);
         loader = makeLoader();
@@ -1120,8 +1195,8 @@
         loader = null;
       }
       root.classList.toggle('cg-loading', loading);
-      center.hidden = loading || !video.paused;
-      onState(loading ? 'loading' : 'ready', loading ? 0 : availableQuality());
+      center.hidden = loading || (!touchControls && !video.paused);
+      onState(state, state === 'ready' ? availableQuality() : 0);
     }
 
     function updatePlayUI() {
@@ -1129,7 +1204,11 @@
       const paused = video.paused || video.ended;
       button('play').innerHTML = icon(paused ? 'play' : 'pause');
       button('play').setAttribute('aria-label', paused ? 'Воспроизвести' : 'Пауза');
-      center.hidden = !paused || !!loader;
+      if (touchControls) {
+        center.innerHTML = icon(paused ? 'play' : 'pause');
+        center.setAttribute('aria-label', paused ? 'Воспроизвести' : 'Пауза');
+      }
+      center.hidden = !!loader || (!touchControls && !paused);
       if (paused) showControls();
     }
 
@@ -1218,14 +1297,22 @@
     function play() {
       cancelCountdown();
       playIntent = true;
-      video.play().catch(() => { if (!disposed) { updatePlayUI(); showControls(); } });
+      if (nativeDirect && video.readyState < 2) setLoading(true);
+      video.play().catch(error => {
+        if (disposed) return;
+        if (nativeDirect && error.name === 'NotAllowedError') {
+          setLoading(false, 'waiting-for-play');
+        }
+        updatePlayUI();
+        showControls();
+      });
     }
     function togglePlay() {
       cancelCountdown();
       if (video.paused) play();
       else { playIntent = false; video.pause(); }
     }
-    function jump(seconds) {
+    function jump(seconds, reveal = true) {
       cancelCountdown();
       if (!Number.isFinite(video.duration)) return;
       const position = Math.max(0, Math.min(video.duration, video.currentTime + seconds));
@@ -1234,10 +1321,17 @@
         video.currentTime = position;
       }
       feedback.textContent = seconds > 0 ? '+10 с' : '−10 с';
+      feedback.dataset.direction = seconds > 0 ? 'forward' : 'back';
       feedback.hidden = false;
       clearTimeout(seekFeedback);
-      seekFeedback = setTimeout(() => { feedback.hidden = true; }, 650);
-      showControls();
+      seekFeedback = setTimeout(() => { feedback.hidden = true; }, touchControls ? 850 : 650);
+      if (reveal) showControls();
+    }
+    function hideControls() {
+      clearTimeout(controlsTimer);
+      if (!video.paused && settings.hidden && downloadDialog.hidden && !seeking) {
+        root.classList.add('cg-controls-hidden');
+      }
     }
     function showControls() {
       if (disposed) return;
@@ -1247,8 +1341,8 @@
       if (wasHidden) animateTimeline();
       if (!video.paused && settings.hidden && downloadDialog.hidden) {
         controlsTimer = setTimeout(() => {
-          if (!seeking && !root.querySelector(':focus-visible')) root.classList.add('cg-controls-hidden');
-        }, 3000);
+          if (!seeking && !root.querySelector(':focus-visible')) hideControls();
+        }, touchControls ? 4500 : 3000);
       }
     }
 
@@ -1563,7 +1657,8 @@
         const levels = hls?.levels || [];
         const qualities = levels.map((level, index) => ({ label: level.height ? level.height + 'p' : Math.round(level.bitrate / 1000) + ' кбит/с', value: index }));
         if (qualities.length > 1) qualities.unshift({ label: 'Авто', value: -1 });
-        if (!qualities.length && video.videoHeight) qualities.push({ label: video.videoHeight + 'p', value: video.videoHeight });
+        if (!qualities.length && nativeDirect && active.hls) qualities.push({ label: 'Авто', value: -1 });
+        else if (!qualities.length && video.videoHeight) qualities.push({ label: video.videoHeight + 'p', value: video.videoHeight });
         setOptions('quality', qualities, hls?.manualLevel, value => { if (hls) hls.nextLevel = Number(value); });
       }
       if (!variantSettings.has('audio')) {
@@ -1727,6 +1822,8 @@
         } else {
           video.src = active.url;
           if (autoplay) play();
+          // Do not trap a paused native video behind the loading overlay.
+          if (nativeDirect && video.paused) setLoading(false, 'waiting-for-play');
         }
       } catch { if (!disposed && generation === current) failStream(false); }
     }
@@ -1778,28 +1875,42 @@
     };
     gesture.onclick = event => {
       if (!settings.hidden) return button('settings').click();
-      if (event.pointerType !== 'touch' && !event.sourceCapabilities?.firesTouchEvents) return togglePlay();
+      if (!touchControls && event.pointerType !== 'touch' && !event.sourceCapabilities?.firesTouchEvents) return togglePlay();
+      const bounds = gesture.getBoundingClientRect();
+      const fraction = (event.clientX - bounds.left) / bounds.width;
+      const side = fraction < 0.42 ? -1 : fraction > 0.58 ? 1 : 0;
       const now = performance.now();
-      if (lastTap && now - lastTap < 290) {
-        clearTimeout(pendingTap);
+      clearTimeout(pendingTap);
+      if (side && side === lastTapSide && lastTap && now - lastTap < 300) {
         lastTap = 0;
-        jump(event.offsetX < gesture.clientWidth / 2 ? -10 : 10);
-      } else {
-        lastTap = now;
-        pendingTap = setTimeout(togglePlay, 290);
+        jump(side * 10, !touchControls);
+        return;
       }
+      lastTap = now;
+      lastTapSide = side;
+      pendingTap = setTimeout(() => {
+        lastTap = 0;
+        if (!touchControls) togglePlay();
+        else if (video.paused || root.classList.contains('cg-controls-hidden')) showControls();
+        else hideControls();
+      }, 300);
     };
     button('back').onclick = () => jump(-10);
     button('forward').onclick = () => jump(10);
     button('mute').onclick = () => { video.muted = !video.muted; if (!video.muted && video.volume === 0) video.volume = 1; };
     button('fullscreen').onclick = fullscreen;
-    button('pip').onclick = async () => {
+    async function togglePiP() {
       try {
         if (document.pictureInPictureElement) await document.exitPictureInPicture();
         else if (video.requestPictureInPicture) await video.requestPictureInPicture();
         else if (video.webkitSetPresentationMode) video.webkitSetPresentationMode(video.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture');
       } catch {}
-    };
+    }
+    button('pip').onclick = togglePiP;
+    if (touchControls) {
+      button('pip-settings').onclick = togglePiP;
+      button('settings-close').onclick = () => button('settings').click();
+    }
     button('settings').onclick = () => {
       clearTimeout(settingsTimer);
       const expanded = button('settings').getAttribute('aria-expanded') === 'true';
@@ -1819,11 +1930,20 @@
       showControls();
     };
     volume.addEventListener('input', () => { video.muted = false; video.volume = Number(volume.value); });
+    seek.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'touch' && !seek.disabled) {
+        seeking = true;
+        showControls();
+      }
+    });
     seek.addEventListener('pointermove', event => {
+      if (event.pointerType === 'touch' && !seeking) return;
       const bounds = seek.getBoundingClientRect();
       showPreview((event.clientX - bounds.left) / bounds.width);
     });
-    seek.addEventListener('pointerleave', () => { preview.hidden = true; thumbnails.hide(); });
+    seek.addEventListener('pointerleave', () => {
+      if (!seeking) { preview.hidden = true; thumbnails.hide(); }
+    });
     seek.addEventListener('pointercancel', () => {
       seeking = false;
       preview.hidden = true;
@@ -1836,7 +1956,7 @@
       const duration = Number.isFinite(video.duration) ? video.duration : 0;
       if (duration) { seek.style.setProperty('--played', `${Number(seek.value) / duration * 100}%`); clock.textContent = `${time(Number(seek.value))} / ${time(duration)}`; }
     });
-    seek.addEventListener('change', () => {
+    function finishSeek() {
       if (Number.isFinite(video.duration) && Math.abs(video.currentTime - Number(seek.value)) > 0.01) {
         setLoading(true);
         video.currentTime = Number(seek.value);
@@ -1845,6 +1965,11 @@
       preview.hidden = true;
       thumbnails.hide();
       updateTimeline();
+      showControls();
+    }
+    seek.addEventListener('change', finishSeek);
+    seek.addEventListener('pointerup', event => {
+      if (event.pointerType === 'touch' && seeking) finishSeek();
     });
     function applyPosition() {
       if (pendingTime > 0 && Number.isFinite(video.duration)) {
@@ -1879,7 +2004,7 @@
       animateTimeline();
     }, { signal: listeners.signal });
     video.addEventListener('playing', () => { if (!restoringEmbed) playIntent = true; if (!restoringEmbed && !video.seeking) setLoading(false); updatePlayUI(); showControls(); animateTimeline(); }, { signal: listeners.signal });
-    video.addEventListener('waiting', () => { if (video.currentSrc) setLoading(true); }, { signal: listeners.signal });
+    video.addEventListener('waiting', () => { if (video.currentSrc && (!nativeDirect || !video.paused || video.seeking)) setLoading(true); }, { signal: listeners.signal });
     video.addEventListener('pause', () => {
       if (progressReady && !restoringEmbed && !video.ended) playIntent = false;
       updatePlayUI();
@@ -1903,12 +2028,16 @@
       clearTimeout(preferenceTimer);
       preferenceTimer = setTimeout(() => storePreferences(preferences), 140);
     }, { signal: listeners.signal });
-    video.addEventListener('error', () => { if (!disposed && video.error && video.error.code !== 1) failStream(video.error.code === 4 && !source.localFile, video.error.code === 2 || navigator.onLine === false); }, { signal: listeners.signal });
+    video.addEventListener('error', () => { if (!disposed && video.error && video.error.code !== 1) failStream(video.error.code === 4 && Boolean(media) && !source.localFile, video.error.code === 2 || navigator.onLine === false); }, { signal: listeners.signal });
     video.textTracks?.addEventListener('addtrack', updateTracks, { signal: listeners.signal });
     document.addEventListener('fullscreenchange', updateFullscreen);
     document.addEventListener('webkitfullscreenchange', updateFullscreen);
     for (const event of ['pointermove', 'pointerdown', 'focusin']) {
-      root.addEventListener(event, showControls, { signal: listeners.signal });
+      root.addEventListener(event, interaction => {
+        // A touch on the video surface is handled by the single/double-tap gesture.
+        if (touchControls && interaction.target === gesture && event !== 'focusin') return;
+        showControls();
+      }, { signal: listeners.signal });
     }
     root.addEventListener('keydown', event => {
       if (document.documentElement.classList.contains('cinegram-tv') && /^Arrow/.test(event.key)) return;

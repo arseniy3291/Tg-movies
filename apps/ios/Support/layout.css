@@ -1,0 +1,108 @@
+/* The bundled iOS app uses the website's own navigation and screen markup.
+   Only placement, safe areas and touch sizing depend on the device. */
+html.cinegram-iphone {
+  --nav-h: calc(62px + env(safe-area-inset-bottom, 0px));
+  --hdr-h: calc(56px + env(safe-area-inset-top, 0px));
+}
+html.cinegram-iphone .header {
+  height: var(--hdr-h);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+html.cinegram-iphone .bottom-nav {
+  height: var(--nav-h);
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+}
+html.cinegram-iphone #popular-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+html.cinegram-iphone .home-scroll { padding-bottom: calc(var(--nav-h) + 16px); }
+html.cinegram-iphone .toast { bottom: calc(var(--nav-h) + 8px); }
+@media (max-height: 500px) and (orientation: landscape) {
+  html.cinegram-iphone { --nav-h: calc(46px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* Use the left sidebar in every iPad window size, including multitasking. */
+html.cinegram-ipad {
+  --ipad-sidebar-width: clamp(72px, 12vw, 128px);
+  --nav-h: 0px;
+}
+html.cinegram-ipad .screen { left: var(--ipad-sidebar-width); }
+html.cinegram-ipad #screen-secret { left: 0; }
+html.cinegram-ipad .bottom-nav {
+  top: 0;
+  right: auto;
+  width: var(--ipad-sidebar-width);
+  height: auto;
+  flex-direction: column;
+  align-items: stretch;
+  padding: max(8px, env(safe-area-inset-top, 0px)) 4px max(8px, env(safe-area-inset-bottom, 0px));
+  border-top: 0;
+  border-right: 1px solid var(--glass-edge);
+  overflow: auto;
+}
+html.cinegram-ipad .nav-btn {
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 72px;
+  padding: 8px 2px;
+  flex-direction: column;
+  gap: 5px;
+  font-size: clamp(10px, 1.4vw, 13px);
+  line-height: 1.25;
+}
+html.cinegram-ipad .nav-btn:first-child { margin-top: auto; }
+html.cinegram-ipad .nav-btn:last-child { margin-bottom: auto; }
+html.cinegram-ipad .nav-btn svg { flex-shrink: 0; }
+html.cinegram-ipad .home-scroll { padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
+html.cinegram-ipad .search-overlay { left: var(--ipad-sidebar-width); }
+html.cinegram-ipad .settings-container { width: 100%; }
+html.cinegram-ipad .setting-card { flex-wrap: wrap; }
+html.cinegram-ipad .setting-text { min-width: 0; flex: 1 1 130px; }
+html.cinegram-ipad .toast {
+  left: calc(50% + var(--ipad-sidebar-width) / 2);
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  max-width: calc(100% - var(--ipad-sidebar-width) - 24px);
+}
+
+/* Preserve the shared history layout while avoiding nested scroll areas. */
+html:is(.cinegram-iphone, .cinegram-ipad) .history-list { height: auto; overflow: visible; }
+html:is(.cinegram-iphone, .cinegram-ipad) .history-list:empty { display: none; }
+html:is(.cinegram-iphone, .cinegram-ipad) .nav-btn { touch-action: manipulation; }
+html:is(.cinegram-iphone, .cinegram-ipad) .search-panel { max-height: 100%; min-height: 0; }
+html:is(.cinegram-iphone, .cinegram-ipad) .search-field-modern { flex-shrink: 0; }
+html:is(.cinegram-iphone, .cinegram-ipad) .search-field-actions { flex-shrink: 0; }
+html:is(.cinegram-iphone, .cinegram-ipad) .search-results-viewport { min-height: 0; }
+html:is(.cinegram-iphone, .cinegram-ipad) .search-filters-panel { max-height: 38vh; overflow-y: auto; flex-shrink: 0; }
+
+/* Retain the iPad performance optimizations for large backgrounds. */
+html.cinegram-ipad #ascii-canvas { will-change: auto; }
+html.cinegram-ipad .hero-banner { background: radial-gradient(ellipse at center, rgba(229, 9, 20, .15), transparent 72%); }
+html.cinegram-ipad :is(.header, .bottom-nav, .search-overlay, .setting-card, .card-rtg, .card-watchlist-btn) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html.cinegram-ipad .search-overlay { background: var(--glass); }
+html.cinegram-ipad .movie-card { will-change: auto; transform: none; }
+html.cinegram-ipad .movie-backdrop { filter: brightness(.25); }
+html.cinegram-ipad .splash-title { animation: none; }
+
+@media (min-width: 700px) {
+  html.cinegram-ipad .search-panel { max-width: min(660px, 100%); }
+  html.cinegram-ipad .search-field-modern { min-height: 56px; }
+  html.cinegram-ipad .movie-cover { width: clamp(150px, 19vw, 300px) !important; }
+  html.cinegram-ipad .movie-h1 { font-size: clamp(24px, 3.2vw, 48px) !important; }
+  html.cinegram-ipad :is(.hdr-icon-btn, .hdr-account-btn, .back-btn, .s-action-btn, .player-close-floating) {
+    min-width: 44px;
+    min-height: 44px;
+    flex-shrink: 0;
+  }
+}
+@media (max-width: 480px) {
+  html.cinegram-ipad .header { padding-inline: 8px; }
+  html.cinegram-ipad .header-actions { gap: 4px !important; }
+  html.cinegram-ipad .modern-segmented-control { max-width: 100%; }
+  html.cinegram-ipad .search-overlay { padding-inline: 8px; }
+  html.cinegram-ipad .search-field-modern { padding-inline: 4px; }
+  html.cinegram-ipad .search-field-modern #btn-search-trigger { margin-right: 2px; }
+  html.cinegram-ipad .search-field-actions { gap: 2px; }
+  html.cinegram-ipad .s-action-btn { width: 32px; }
+  html.cinegram-ipad .movie-actions { grid-template-columns: 1fr; }
+}

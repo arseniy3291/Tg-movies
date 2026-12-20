@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const esbuild = require('esbuild');
 const sharp = require('sharp');
+const { createHash } = require('node:crypto');
 const root = path.resolve(__dirname, '../..');
 const apps = path.join(root, 'apps');
 const publicDir = path.join(root, 'public');
@@ -19,6 +20,17 @@ async function main() {
     bundle: true, platform: 'node', target: 'node22', format: 'cjs', nodePaths: [path.join(apps, 'node_modules')],
     define: { 'require.main': 'undefined' }, external: ['electron'], logLevel: 'info' });
   await copyPublic(path.join(out, 'public'));
+  // The macOS shell marks the document before the catalogue initializes.
+  const desktopIndex = path.join(out, 'public/index.html');
+  let desktopHtml = await fs.readFile(desktopIndex, 'utf8');
+  for (const asset of ['core.v20.js', 'cinegram-player.js', 'main.v20.css', 'cinegram-player.css']) {
+    const hash = createHash('sha256').update(await fs.readFile(path.join(publicDir, asset))).digest('hex').slice(0, 12);
+    desktopHtml = desktopHtml.replace(new RegExp('(/' + asset.replace(/\./g, '\\.') + ')(?:\\?[^"\']*)?(["\'])', 'g'), '$1?v=' + hash + '$2');
+  }
+  await fs.copyFile(path.join(apps, 'desktop/mac.css'), path.join(out, 'public/mac.css'));
+  await fs.writeFile(desktopIndex, desktopHtml
+    .replace(/<script\b[^>]*\bsrc=["']https:\/\/telegram\.org\/js\/telegram-web-app\.js["'][^>]*>\s*<\/script>/gi, '')
+    .replace('</head>', '<script>if (window.cinegramDesktopMac) document.documentElement.classList.add("cinegram-mac");</script>\n<link rel="stylesheet" href="/mac.css?v=1"/>\n</head>'));
   const icon = await sharp(path.join(root, 'public/cinegram-icon.svg'), { density: 768 }).resize(1024, 1024)
     .flatten({ background: '#080808' }).png().toBuffer();
   await fs.writeFile(path.join(out, 'icon.png'), icon);

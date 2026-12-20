@@ -1,10 +1,13 @@
 {
   "name": "cinegram-apps",
   "private": true,
-  "version": "1.1.1",
+  "version": "2.0.0",
   "description": "Standalone CineGram apps",
   "homepage": "https://github.com/arseniy3291/Tg-movies",
-  "author": { "name": "CineGram", "email": "noreply@github.com" },
+  "author": {
+    "name": "CineGram",
+    "email": "noreply@github.com"
+  },
   "scripts": {
     "prepare:backend": "node scripts/prepare.cjs",
     "desktop": "npm run prepare:backend && electron desktop/main.cjs",

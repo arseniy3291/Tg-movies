@@ -32,7 +32,10 @@ struct CineGramApp: App {
             let config = try JSONSerialization.jsonObject(with:Data(contentsOf:resources.appendingPathComponent("config.json"))) as? [String:String]
             guard let key = config?["metadataKey"],!key.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
             let shield = try String(contentsOf:resources.appendingPathComponent("shield.html"),encoding:.utf8)
-            let server = LocalServer(resources:resources,metadataKey:key,shield:shield);self.server = server
+            let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            let server = LocalServer(resources: resources, metadataKey: key, shield: shield,
+                                     mediaCatalogue: documents.appendingPathComponent("media-sources.json"))
+            self.server = server
             try server.start { [weak self] result in
                 DispatchQueue.main.async {
                     switch result {

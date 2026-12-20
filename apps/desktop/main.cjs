@@ -36,12 +36,17 @@ async function start() {
     });
     backend.once('exit', code => { clearTimeout(timer); if (!closing) reject(new Error('Локальный сервер завершился: ' + code)); });
   });
+  const isMac = process.platform === 'darwin';
   const createWindow = () => {
     mainWindow = new BrowserWindow({
       width: 1180, height: 820, minWidth: 390, minHeight: 600,
       title: 'CineGram', backgroundColor: '#080808', autoHideMenuBar: true,
+      ...(isMac ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 14, y: 25 } } : {}),
       icon: path.join(__dirname, '../bundle/icon.png'),
-      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
+      webPreferences: {
+        contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false,
+        ...(isMac ? { preload: path.join(__dirname, 'preload.cjs') } : {})
+      }
     });
     mainWindow.webContents.setWindowOpenHandler(({ url: target }) => {
       if (/^https?:\/\//i.test(target)) shell.openExternal(target);

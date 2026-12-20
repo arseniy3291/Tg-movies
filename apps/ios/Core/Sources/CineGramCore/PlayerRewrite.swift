@@ -55,16 +55,23 @@ enum PlayerRewrite {
     static func jsonString(_ s:String) -> String { String(decoding:(try? JSONSerialization.data(withJSONObject:s,options:[.fragmentsAllowed,.withoutEscapingSlashes])) ?? Data("\"\"".utf8),as:UTF8.self) }
     static func html(_ text:String,target:String,shield:String) throws -> String {
         let doc = try SwiftSoup.parse(text,target)
+        // Script bodies are raw text. Parsing them again as HTML escapes && and <,
+        // which prevents the embedded player from initializing.
+        func setScript(_ script: Element, _ body: String) throws {
+            try script.empty().appendChild(DataNode(Array(body.utf8), Array(target.utf8)))
+        }
         for script in try doc.select("script") {
             let src = try script.attr("src")
             if src.contains("rocket-loader.min.js") || isAd(src) {
-                if src.contains("rmp-vast") { try script.removeAttr("src"); try script.html("window.RmpVast=function(){};") }
+                if src.contains("rmp-vast") { try script.removeAttr("src"); try setScript(script, "window.RmpVast=function(){};") }
                 else { try script.remove() };continue
             }
             if try script.attr("type").range(of:"^[a-f0-9]+-text/javascript$",options:.regularExpression) != nil { try script.attr("type","text/javascript") }
-            if try script.attr("data-name") == "ad" { try script.html("var middleCount=0,adTimeouts={},adsConfig={};") }
+            if try script.attr("data-name") == "ad" { try setScript(script, "var middleCount=0,adTimeouts={},adsConfig={};") }
             else if !script.hasAttr("src") {
-                try script.html(script.html().replacingOccurrences(of:#"ads\s*:\s*adsConfig"#,with:"ads: {}",options:.regularExpression).replacingOccurrences(of:#"if\s*\(\s*!isFramed\s*\)"#,with:"if(false)",options:.regularExpression))
+                let body = script.data()
+                let rewritten = body.replacingOccurrences(of:#"ads\s*:\s*adsConfig"#,with:"ads: {}",options:.regularExpression).replacingOccurrences(of:#"if\s*\(\s*!isFramed\s*\)"#,with:"if(false)",options:.regularExpression)
+                if rewritten != body { try setScript(script, rewritten) }
             }
         }
         for el in try doc.select("script[src],link[href],video[src],source[src],track[src],img[src],iframe[src]") {
